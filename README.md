@@ -1,93 +1,95 @@
-# VaniAudit (वाणी ऑडिट) — Round 2 Prototype
+# VaniAudit (वाणी ऑडिट)
 
-**A voice-first incident and shift-handover logbook for frontline healthcare teams in India.**
+**Speak a ward update in Hindi, Hinglish or English. Get a structured, verified, tamper-evident shift record — and an SBAR handover — in one flow.**
 
-VaniAudit demonstrates one focused end-to-end workflow: **speak → transcribe → structure → review → verify → hand over**.
+> *“ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.”*
+>
+> → **ICU · Bed 4 · Error · High** · Follow-up: *dose chart re-check* · **Due tomorrow 09:00** · Status *Pending* · logged in the hash-chained audit trail.
 
-## Core workflow
+## The problem
 
-1. A staff member speaks in Hindi, Hinglish or English using the browser microphone (where Web Speech API is supported), or uses Wispr Flow / the device keyboard dictation in the text box.
-2. The transcript remains visible as the original source. The local rule-based parser suggests unit, category, severity, summary and follow-up.
-3. The staff member reviews and edits the suggested fields. A record cannot be marked Verified while validation issues remain.
-4. Follow-ups are tracked as Not set, Pending, In progress, Completed or Not required.
-5. The filtered shift summary and CSV can be copied for handover.
+Nurses in Indian wards record incidents, errors and pending work while caring for patients. Handover is often verbal or scribbled; follow-ups (“kal subah check karna hai”) get lost between shifts. Typing forms in English slows people down, and generic dictation produces a wall of text, not an accountable record.
 
-## Run locally
+## What VaniAudit does
 
-### Docker (recommended for a reproducible demo)
+| Step | What happens |
+|---|---|
+| **1. Speak** | Tap the mic (Web Speech API, 8 Indian languages) or dictate with Wispr Flow / keyboard mic. Live transcript appears on a ruled register page. |
+| **2. Mask** | Phone numbers, Aadhaar-like numbers, UHID/MRN numbers and titled names are masked **before** anything is stored. |
+| **3. Structure** | An offline rule engine extracts unit, bed, category, severity, summary, follow-up, **owner** and **due time** — and shows *why* (“Severity ← ‘wrong dose’”). Works on Roman Hinglish *and* on the Devanagari that Chrome’s hi-IN engine actually outputs, even without punctuation. |
+| **4. Review & verify** | Every field is editable; the original words stay visible. A record cannot be verified while issues remain (missing unit, High severity without follow-up or due time, etc.). Editing a verified record un-verifies it. |
+| **5. Track** | Follow-ups tab: every “karna hai” becomes a task with owner and due time; overdue work rises to the top; Start / Mark done. |
+| **6. Hand over** | SBAR handover (Situation, Background, Assessment, Recommendation) — open follow-ups always carry forward. Copy, share to WhatsApp, read aloud, or download CSV (Excel-safe UTF-8). |
+| **7. Audit** | Every create / edit / verify / status change / delete is written to an append-only log where each event carries the **SHA-256 hash of the previous one**. A built-in tamper test proves that changing any past event is detected. |
+
+## Why it stands out
+
+- **Built for how Hindi speech-to-text really behaves.** Chrome’s hi-IN engine writes “आईसीयू बेड 4 पर रॉन्ग डोज़” with no punctuation. VaniAudit normalises 100+ ward loanwords and Devanagari digits and splits clauses at Hindi verb boundaries (“…दिया गया | कल सुबह…”).
+- **Who, what, by when.** Owner and due time are extracted from natural speech (“store team ko aaj 5 baje tak”, “morning team”, “turant”).
+- **Safety by design.** Severity is a suggestion with its reason shown; patient falls and medication errors are never auto-rated Low; High severity needs a follow-up and due time before verification.
+- **Accountability.** Verifications are attributed to a named staff member and fingerprinted; the hash chain makes silent edits visible.
+- **Offline-first, zero cost to run.** Static PWA (installable, cached by a service worker). No backend, no database, no API keys, no LLM.
+- **Tested.** 12 automated parser tests (Hinglish, Devanagari, negation, privacy masking, time logic) run in CI on every push.
+
+## Run it
+
+### Docker (recommended)
 
 ```bash
 docker compose up --build
 ```
-
-Open <http://localhost:8080>.
+Open <http://localhost:8080>. Health check: <http://localhost:8080/healthz>.
 
 ### Without Docker
 
-Open `index.html` in Chrome or Edge. For browser microphone access, use `localhost` or an HTTPS deployment and grant microphone permission. If the browser does not support SpeechRecognition, use Wispr Flow or the phone/desktop keyboard dictation into the text box.
+```bash
+python3 -m http.server 8080     # or any static server
+```
+Open <http://localhost:8080> in Chrome or Edge. Microphone access needs `localhost` or HTTPS.
 
-## Dependencies, environment variables and secrets
+### Tests
 
-- Static HTML, CSS and vanilla JavaScript; no build step.
-- **Required environment variables: none. Required API keys: none.**
-- `.env.example` is included for transparency; no value in it is needed to run this prototype. Do not add real secrets to GitHub.
-- Docker image uses Nginx Alpine to serve the static files.
-- Browser speech recognition is provided by the browser / device speech service when supported. Availability, language coverage, network requirements and privacy behavior depend on that provider; it is not bundled or guaranteed by this repository.
-- Optional future integrations (not implemented): authenticated hospital backend, approved speech-to-text provider, and hospital information system integration. Any such integration would require separate security, privacy, procurement and cost review.
-- The parser is deterministic, local, rule-based logic. **This prototype does not claim to use an LLM or clinical AI.**
+```bash
+npm test         # parser tests, no dependencies
+npm run check    # syntax check of all JS
+```
 
-## Language support
+## Environment variables, keys, secrets
 
-- Parser rules (unit, category, severity, follow-up) are written for **Hindi (Devanagari), Hinglish and English**.
-- The microphone language list also offers Marathi, Tamil, Telugu and Bengali for browser speech recognition only. Transcription depends on the browser, and the parser does not reliably structure those languages yet; staff must fill the fields manually.
+**None.** `.env.example` exists only to state that. Do not commit secrets.
 
-## Data and safety limitations
+## Architecture
 
-- Entries are stored in browser `localStorage` on the current device only. There is no server sync, account system, encryption-at-rest or multi-user access.
-- Do not enter real patient-identifiable, sensitive or confidential clinical data. Use synthetic demo cases only.
-- This is a hackathon prototype and not a certified medical-record system, clinical decision-support tool or substitute for hospital policy and professional judgement.
-- Severity and extracted follow-ups are suggestions, not clinical determinations. Staff must review every field before verification.
-- Browser speech recognition availability and language quality depend on the browser, operating system and speech service. Wispr Flow or keyboard dictation is an alternative input path.
+```
+index.html        UI shell (4 tabs: Log · Follow-ups · Handover · Audit trail)
+style.css         "ward register" design, mobile-first, print stylesheet for handover
+parser.js         rule engine: script normalisation, PHI masking, clause split, category/severity/owner/due, validation
+app.js            state, editing, verification, follow-up board, SBAR builder, CSV, SHA-256 audit chain, voice capture
+sw.js             offline cache (network-first, cache fallback)
+nginx.conf        CSP, Permissions-Policy (microphone=self), no-referrer, healthz
+tests/            node parser tests
+.github/workflows CI: syntax check, tests, docker build
+```
 
-## Demo cases
+Data lives in the browser’s `localStorage` on this device only.
 
-Use **Load demo entries** to populate synthetic healthcare-only examples. The demo covers medication error, oxygen stock alert, OPD adverse reaction review, ward handover, infection-outbreak alert, a wrong-injection error and a Hindi (Devanagari) patient-fall entry. Clear the records before recording a clean walkthrough.
+## Limitations (honest)
 
-## Addressable market — planning hypothesis, not a verified market statistic
+- Prototype — **not** a certified medical-record system or clinical decision support. Do not enter real patient data.
+- Rule-based parsing covers common ward phrasing; unusual phrasing falls back to safe defaults (Medium severity, “please review”).
+- Browser speech recognition is provided by the browser vendor; availability, language quality and whether audio is processed remotely depend on that provider. Dictation via Wispr Flow or the keyboard mic is supported as an alternative.
+- The audit chain is tamper-*evident* on one device; a production system needs a server-side, append-only store with signed events.
+- PHI masking is pattern-based and will not catch every identifier.
 
-VaniAudit is initially aimed at Indian hospitals and clinics with ward / shift-based frontline teams. The first reachable segment is a small, direct-outreach pilot cohort: **10 hospitals × 5 wards × 20 frontline users = 1,000 potential pilot users**. This is a bottom-up launch-planning assumption, not a claim about the total Indian healthcare market or a validated customer count. Validate the number of suitable sites, procurement route and willingness to pay through interviews before making revenue forecasts.
+## Roadmap
 
-## Cost and availability risks
+1. Two-week supervised pilot in one ward with synthetic or governed data; measure correction rate, handover time and missed follow-up rate.
+2. Co-design vocabulary with nurses and ward in-charges (more languages, local drug names).
+3. Before real use: authenticated roles, encrypted shared storage, server-side signed audit log, retention policy, hospital IT/security review, clinical governance and DPDP Act 2023 compliance review.
+4. Optional: on-device speech model for fully offline voice; HIS integration after approvals.
 
-| Dependency | Prototype position | Risk to a real rollout |
-|---|---|---|
-| App hosting | Static site; can be self-hosted | Free tiers may change limits or availability; production uptime needs a paid / managed plan |
-| Docker / Nginx | Open-source components | Image updates and hosting operations still need maintenance |
-| Voice recognition | Browser / device speech service when available | Browser, language and network support vary; provider may process audio remotely and may change terms |
-| Database / login | Not implemented; localStorage only | Secure shared storage, backups, access controls and audit logs add engineering and operating cost |
-| Hospital integration | Not implemented | Vendor access, approvals, interoperability work and procurement can be lengthy and costly |
-
-## Launch plan
-
-1. Run a supervised, two-week pilot in one ward using synthetic or appropriately governed test data.
-2. Measure transcription correction rate, time to complete a handover, missing follow-up rate and staff usability.
-3. Co-design multilingual vocabulary and validation with nurses and ward in-charges.
-4. Before any real deployment, add secure identity and role permissions, encrypted backend storage, retention controls, tamper-evident audit logs, hospital IT/security review and appropriate clinical governance.
-5. Integrate with existing hospital workflows only after privacy, security and regulatory review.
-
-## Repository contents
-
-- `index.html` — app structure
-- `style.css` — responsive interface
-- `app.js` — local parser, validation, voice capture, review, summary and CSV
-- `sw.js`, `manifest.webmanifest`, `icon.svg` — offline cache and installable PWA (works offline after first load over HTTPS/localhost)
-- `.env.example` — states that no variables are needed
-- `Dockerfile`, `docker-compose.yml` — containerized local run
-- `docs/DEMO_SCRIPT.md` — short demo walkthrough
-- `docs/TEST_CHECKLIST.md` — parser smoke-test cases
-- `VaniAudit_Round2_Pitch_Deck.pdf` — Round 2 idea deck
+**Pilot sizing hypothesis (not market data):** 10 hospitals × 5 wards × 20 frontline staff = 1,000 pilot users. Validate through interviews before forecasting revenue.
 
 ## License
 
-MIT
-
+MIT © 2026 Anoop Mishra

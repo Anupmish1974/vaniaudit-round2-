@@ -1,1 +1,12 @@
-{"name":"VaniAudit","short_name":"VaniAudit","start_url":"./","display":"standalone","background_color":"#f5f7f8","theme_color":"#0b6e6e","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{
+  "name": "VaniAudit — voice-first ward logbook",
+  "short_name": "VaniAudit",
+  "description": "Speak a ward update in Hindi, Hinglish or English; review, verify and hand over.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eef1f6",
+  "theme_color": "#22307a",
+  "lang": "hi-IN",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

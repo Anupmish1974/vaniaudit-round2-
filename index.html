@@ -2,94 +2,148 @@
 <html lang="hi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b6e6e">
-<meta name="description" content="VaniAudit: voice-first incident and shift handover logbook for frontline healthcare teams in India.">
-<title>VaniAudit — Voice-first Incident, Error &amp; Shift Logbook</title>
-<link rel="stylesheet" href="style.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#22307a">
+<meta name="description" content="VaniAudit: speak a ward update in Hindi, Hinglish or English and get a structured, verified, hash-chained shift record with SBAR handover.">
+<title>VaniAudit — voice-first ward logbook</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div class="bar">
-  <div class="logo"><i>🎙</i><div>VaniAudit <small>वाणी ऑडिट</small></div></div>
-  <nav>
-    <button id="tabLog" class="on">Log</button>
-    <button id="tabSum">Shift summary</button>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="bar">
+    <div class="logo">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#22307a"/><rect x="12" y="6" width="8" height="13" rx="4" fill="#fff"/><path d="M9 15a7 7 0 0 0 14 0M16 22v4" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/><rect x="4" y="27" width="24" height="2" rx="1" fill="#d8342b"/></svg>
+      <div><b>VaniAudit</b><span lang="hi">वाणी ऑडिट</span></div>
+    </div>
+    <div class="pills">
+      <span id="netPill" class="pill">Online</span>
+      <span id="swPill" class="pill ok" hidden>Works offline</span>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Sections">
+    <button data-tab="log" class="on" aria-current="page">Log</button>
+    <button data-tab="tasks">Follow-ups <span id="tabTaskCount" class="count" hidden></span></button>
+    <button data-tab="handover">Handover</button>
+    <button data-tab="audit">Audit trail</button>
   </nav>
-</div></header>
+</header>
 
-<main>
-<section id="viewLog">
-  <div class="card composer">
-    <div class="row" style="align-items:flex-start">
-      <button class="mic" id="mic" title="Speak" aria-label="Start or stop voice capture">🎙</button>
-      <div style="flex:1;min-width:0">
-        <div class="voice-intro"><strong>Speak naturally. Review. Verify. Handover.</strong><span>Hindi · Hinglish · English | Voice capture works in supported Chrome/Edge browsers over HTTPS or localhost.</span></div>
-        <textarea id="inp" placeholder="Bolo ya paste karo… e.g. “ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.”  (ek line = ek entry)"></textarea>
-        <div class="row sp" style="margin-top:8px">
-          <div class="row">
-            <select id="lang" title="Mic language" style="border:1px solid var(--line);border-radius:8px;padding:7px">
-              <option value="hi-IN">Hindi / Hinglish</option>
-              <option value="en-IN">English (India)</option>
-              <option value="mr-IN">Marathi (speech only)</option>
-              <option value="ta-IN">Tamil (speech only)</option>
-              <option value="te-IN">Telugu (speech only)</option>
-              <option value="bn-IN">Bengali (speech only)</option>
-            </select>
-            <span class="hint">Wispr Flow se bol kar yahin paste/type — seedha kaam karta hai. Auto-structuring Hindi, Hinglish aur English ke liye hai.</span>
-          </div>
-          <div class="row">
-            <button class="btn" id="clr">Clear</button>
-            <button class="btn pri" id="add">Log it ⏎ <span style="opacity:.7;font-weight:400">(Ctrl+Enter)</span></button>
-          </div>
-        </div>
-        <div class="msg" id="msg"></div>
+<main id="main">
+<!-- ============ LOG ============ -->
+<section id="view-log" class="view">
+  <div class="register">
+    <div class="register-head">
+      <button id="mic" class="mic" type="button" aria-label="Start voice capture" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/></svg>
+      </button>
+      <div>
+        <h1>Bolo. Check karo. Handover do.</h1>
+        <p>Speak a ward update in Hindi, Hinglish or English. VaniAudit turns it into a record you review, verify and hand over.</p>
       </div>
     </div>
+    <div id="live" class="live" hidden><span class="rec-dot"></span><span id="liveText">Listening…</span></div>
+    <label for="inp" class="sr">Ward update</label>
+    <textarea id="inp" rows="4" placeholder="e.g. ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.&#10;(one line = one record)"></textarea>
+    <div class="register-foot">
+      <label class="mini">Mic language
+        <select id="lang">
+          <option value="hi-IN">Hindi / Hinglish</option>
+          <option value="en-IN">English (India)</option>
+          <option value="mr-IN">Marathi</option>
+          <option value="ta-IN">Tamil</option>
+          <option value="te-IN">Telugu</option>
+          <option value="bn-IN">Bengali</option>
+          <option value="gu-IN">Gujarati</option>
+          <option value="kn-IN">Kannada</option>
+        </select>
+      </label>
+      <label class="mini">Logged by
+        <input id="staffName" autocomplete="off" placeholder="Name or staff ID" maxlength="60">
+      </label>
+      <span class="grow"></span>
+      <button class="btn quiet" id="clr" type="button">Clear</button>
+      <button class="btn pri" id="add" type="button">Log it <kbd>Ctrl+Enter</kbd></button>
+    </div>
+    <div class="msg" id="msg" role="status" aria-live="polite"></div>
     <div class="chips" id="examples"></div>
+    <p class="privacy">Phone numbers, Aadhaar-like numbers, UHID/MRN numbers and titled names are masked before anything is saved. Use synthetic data only.</p>
   </div>
 
   <div class="stats" id="stats"></div>
 
-  <div class="filters">
-    <input id="fq" type="search" placeholder="Search entries…">
-    <select id="fu"><option value="">All units</option></select>
-    <select id="fc"><option value="">All categories</option><option>Incident</option><option>Error</option><option>Alert</option><option>Handover</option></select>
-    <select id="fs"><option value="">All severity</option><option>High</option><option>Medium</option><option>Low</option></select>
-    <select id="ft"><option value="">All status</option><option value="flag">Needs attention</option><option value="unver">Unverified</option><option value="ver">Verified</option></select>
+  <div class="filters" role="search">
+    <input id="fq" type="search" placeholder="Search records" aria-label="Search records">
+    <select id="fu" aria-label="Unit"><option value="">All units</option></select>
+    <select id="fc" aria-label="Category"><option value="">All categories</option><option>Error</option><option>Incident</option><option>Alert</option><option>Handover</option></select>
+    <select id="fs" aria-label="Severity"><option value="">All severities</option><option>High</option><option>Medium</option><option>Low</option></select>
+    <select id="ft" aria-label="Status"><option value="">All statuses</option><option value="flag">Needs attention</option><option value="unver">Not verified</option><option value="ver">Verified</option><option value="open">Open follow-up</option></select>
   </div>
 
   <div class="list" id="list"></div>
-  <div class="row" style="margin-top:14px">
-    <button class="btn sm" id="demo">Load demo entries</button>
-    <button class="btn sm danger" id="wipe">Delete all</button>
-    <span class="hint">Demo prototype: data stays in this browser only. Do not enter real patient-identifiable or confidential clinical data.</span>
+
+  <div class="foot">
+    <button class="btn sm" id="demo" type="button">Load demo records</button>
+    <button class="btn sm" id="exportJson" type="button">Download backup</button>
+    <button class="btn sm danger" id="wipe" type="button">Reset all data</button>
+    <span class="hint">Prototype: data stays in this browser. No real patient data.</span>
   </div>
 </section>
 
-<section id="viewSum" class="hidden">
-  <div class="card">
-    <div class="meta">
-      <div><label>Shift</label><select id="shift"><option>Morning (6–14)</option><option>Evening (14–22)</option><option>Night (22–6)</option><option>Full day</option></select></div>
-      <div><label>Staff / Reporter</label><input id="staff" placeholder="Name"></div>
-      <div><label>Site</label><input id="site" placeholder="Hospital / Clinic"></div>
-    </div>
-    <div class="hint" style="margin-bottom:8px">Summary follows the filters set on the Log tab (<span id="scope"></span>).</div>
-    <div class="stats" id="sstats"></div>
-    <div class="row" style="margin-bottom:10px">
-      <button class="btn pri" id="cpSum">Copy summary</button>
-      <button class="btn" id="cpCsv">Copy CSV</button>
-      <button class="btn" id="dlCsv">Download CSV</button>
-      <button class="btn" id="showCsv">Show CSV</button>
-    </div>
-    <div class="out" id="out"></div>
-    <div class="bars" id="bars"></div>
+<!-- ============ FOLLOW-UPS ============ -->
+<section id="view-tasks" class="view" hidden>
+  <h2>Follow-ups</h2>
+  <p class="lede">Every “karna hai” becomes a task with an owner and a due time. Overdue work rises to the top.</p>
+  <div class="stats" id="taskStats"></div>
+  <div id="taskList" class="tasks"></div>
+  <h3 class="sub">Completed</h3>
+  <div id="doneList" class="tasks done"></div>
+</section>
+
+<!-- ============ HANDOVER ============ -->
+<section id="view-handover" class="view" hidden>
+  <h2>Shift handover</h2>
+  <p class="lede">SBAR format — the structure nurses already use. Open follow-ups always carry forward, whatever the time window.</p>
+  <div class="meta">
+    <label>Covers
+      <select id="hWindow"><option value="12">Last 12 hours</option><option value="24">Last 24 hours</option><option value="all">All records</option></select>
+    </label>
+    <label>Unit<select id="hUnit"><option value="">All units</option></select></label>
+    <label>Shift
+      <select id="hShift"><option>Morning (08:00–14:00)</option><option>Evening (14:00–20:00)</option><option selected>Night (20:00–08:00)</option></select>
+    </label>
+    <label>Site<input id="hSite" placeholder="Hospital / ward" maxlength="80"></label>
   </div>
+  <div class="stats" id="hStats"></div>
+  <div class="actions-row">
+    <button class="btn pri" id="cpSum" type="button">Copy handover</button>
+    <button class="btn" id="share" type="button">Share</button>
+    <button class="btn" id="speak" type="button">Read aloud</button>
+    <button class="btn" id="dlCsv" type="button">Download CSV</button>
+    <button class="btn" id="showCsv" type="button">Show CSV</button>
+  </div>
+  <pre class="out" id="out" tabindex="0"></pre>
+</section>
+
+<!-- ============ AUDIT ============ -->
+<section id="view-audit" class="view" hidden>
+  <h2>Audit trail</h2>
+  <p class="lede">Every create, edit, verification, status change and deletion is written to an append-only log. Each event carries the SHA-256 hash of the one before it, so changing any past event breaks the chain.</p>
+  <div id="chain" class="chain"></div>
+  <div class="actions-row">
+    <button class="btn pri" id="verifyChain" type="button">Check chain</button>
+    <button class="btn" id="tamper" type="button">Run tamper test</button>
+    <button class="btn" id="dlAudit" type="button">Download audit log</button>
+  </div>
+  <div id="tamperOut" class="tamper" hidden></div>
+  <ol id="auditList" class="audit" reversed></ol>
 </section>
 </main>
-<div class="toast" id="toast"></div>
 
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="parser.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

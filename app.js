@@ -1,371 +1,508 @@
-(function(){
+/* VaniAudit app — offline-first, no backend, no API key. */
+(function () {
 "use strict";
-const CATS=["Incident","Error","Alert","Handover"], SEVS=["Low","Medium","High"];
-const $=id=>document.getElementById(id);
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let entries=[]; let showCsvMode=false;
-const KEY="vaniaudit.v1";
-function load(){
-  try{entries=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){entries=[]}
-  // Backward-compatible migration for entries created by VaniAudit v1.
-  entries=entries.map(e=>{
-    const id=String(e.id||"");
-    const allowedStatus=["Not set","Pending","In progress","Completed","Not required"];
-    const time=String(e.time||"");
-    return {
-      id:/^[a-zA-Z0-9_-]{1,64}$/.test(id)?id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),
-      time:!isNaN(new Date(time).getTime())?time:toLocalInput(new Date()),
-      unit:String(e.unit||"").slice(0,80),
-      category:CATS.includes(e.category)?e.category:"Incident",
-      severity:SEVS.includes(e.severity)?e.severity:"Medium",
-      summary:String(e.summary||"").slice(0,1000),
-      follow:String(e.follow||"").slice(0,1000),
-      orig:String(e.orig||"").slice(0,3000),
-      verified:e.verified===true,flagged:e.flagged===true,
-      followStatus:allowedStatus.includes(e.followStatus)?e.followStatus:(e.follow?"Pending":"Not set"),
-      createdAt:e.createdAt||time||new Date().toISOString()
-    };
-  });
-  save();
-}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(entries))}catch(e){}}
-function toast(t){const el=$("toast");el.textContent=t;el.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove("on"),1800)}
+const P = window.VaniParser;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const K = { entries: "vaniaudit.v2.entries", audit: "vaniaudit.v2.audit", settings: "vaniaudit.v2.settings", legacy: "vaniaudit.v1" };
+const LABEL = { time: "Event time", unit: "Unit", bed: "Bed", category: "Category", severity: "Severity", summary: "Summary",
+  follow: "Follow-up", owner: "Owner", due: "Due", followStatus: "Status" };
 
-/* ---------- time helpers ---------- */
-const p2=n=>String(n).padStart(2,"0");
-const toLocalInput=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
-const fmt=iso=>{const d=new Date(iso);if(isNaN(d))return iso;return d.toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:true})};
+let entries = [], audit = [], tab = "log", showCsv = false, fresh = new Set();
+let settings = { name: "", lang: "hi-IN", site: "", shift: "Night (20:00–08:00)", window: "12", unit: "" };
 
-/* ---------- parser (rule-based, Hindi / Hinglish / English) ---------- */
-const R={
-  handover:/hand\s?over|handing over|shift (change|end|summary)|next shift|agli shift|अगली शिफ्ट|हैंडओवर|सौंप|charge (de|diya|handed)|रिपोर्ट सौंप/i,
-  error:/\b(error|mistake|wrong|galat|galti|missed|miss ho|mix.?up|incorrect|overdose|underdose|delay(ed)?|late)\b|ग़?लती|गलत|चूक|भूल|देरी/i,
-  alert:/\b(alert|warning|shortage|stock ?out|out of stock|low stock|khatam|outbreak|risk|alarm|power cut|leak|expired|expiry)\b|\bstock\b.{0,24}\b(left|remain|bacha|bache|only|low|\d+)\b|चेतावनी|अलर्ट|कमी|खत्म|ख़त्म|बिजली गई|लीक|स्टॉक कम/i,
-  incident:/\b(fall|fell|gir|gira|girne|fight|injury|injured|chot|aag|fire|accident|attack|complaint|bleeding|seizure|adverse reaction|allergic|rash|fainted|behosh|violence|harass\w*)\b|गिर|चोट|आग|दुर्घटना|झगड़ा|बेहोश|खून|दौरा/i,
-  high:/\b(critical|life.?threatening|serious injury|severe|emergency|code blue|cardiac arrest|uncontrolled bleeding|wrong dose|overdose|wrong injection|galat (dose|injection|dawai|dawa)|medication error|suicide attempt|fire|unconscious|fatal|death|died)\b|गंभीर चोट|जानलेवा|आपातकाल|कार्डियक अरेस्ट|अत्यधिक खून|गलत डोज|गलत इंजेक्शन|गलत दवा|ओवरडोज़?|बेहोश|मौत|आग/i,
-  low:/\b(minor|small|chhota|chhoti|routine|normal|stable|all ok|all fine|no issue|ok hai|theek hai|thik hai)\b|छोटा|छोटी|सामान्य|ठीक है|मामूली/i,
-  follow:/follow.?up|\b(check|call|refer(red)?|review|repair|arrange|order|escalate|monitor|recheck|verify|replace|restock|send|sanitize|train|schedule|assign)\b|\b(karna hai|karni hai|karwana hai|karwani hai|bhejna hai|bhejni hai|mangwana hai|mangwani hai|dekhna hai|check karna|dobara check|kal tak|tomorrow|by \d|before \d|pending|due|required|needed)\b|ना है|नी है|करना है|करनी है|करवाना है|भेजना है|जांच करनी|दोबारा जांच|कल तक|निगरानी रखनी|व्यवस्था करनी/i,
-  strongFollow:/follow.?up|karna hai|karni hai|karwana hai|karwani hai|bhejna hai|bhejni hai|mangwana hai|mangwani hai|needed|required|should|must|pending|due|ना है|नी है|करना है|करनी है|करवाना है|भेजना है|कल तक|चाहिए/i
-};
-function detectUnit(t){
-  let m;
-  if((m=t.match(/\b(nicu|picu|icu|ccu|hdu)\b/i)))return m[1].toUpperCase();
-  if(/आईसीयू/.test(t))return"ICU";
-  if((m=t.match(/\bward\s*[-#:]?\s*(\d+|[a-z]\b)/i)))return"Ward "+m[1].toUpperCase();
-  if((m=t.match(/वार्ड\s*(?:नंबर|नं\.?|न\.)?\s*[-#:]?\s*(\d+)/)))return"Ward "+m[1];
-  if((m=t.match(/\b(class(?:room)?|section|std)\s*[-#:]?\s*(\d{1,2}\s?[a-z]?)\b/i)))return"Class "+m[2].replace(/\s/g,"").toUpperCase();
-  if((m=t.match(/(?:कक्षा|क्लास)\s*(\d{1,2})\s*([a-zA-Z]?)/)))return"Class "+m[1]+m[2].toUpperCase();
-  if((m=t.match(/\b(zone|block|sector|village|gaon|camp|route)\s*[-#:]?\s*(\w+)/i)))return cap(m[1]==="gaon"?"village":m[1])+" "+(/^\d+$/.test(m[2])?m[2]:cap(m[2]));
-  if((m=t.match(/(?:जोन|ब्लॉक|ज़ोन|गाँव|गांव)\s*[-#:]?\s*(\S+)/)))return"Field Zone "+m[1];
-  if(/\b(opd)\b|ओपीडी/i.test(t))return"OPD";
-  if(/\b(ot|operation theatre|operation theater)\b|ओटी/i.test(t))return"OT";
-  if(/\b(er|emergency room|casualty|trauma)\b|इमरजेंसी रूम|कैजुअल्टी/i.test(t))return"Emergency";
-  if(/\blabour room|labor room|delivery room\b|लेबर रूम/i.test(t))return"Labour Room";
-  if(/\bpharmacy\b|dawai ghar|फार्मेसी|मेडिकल स्टोर/i.test(t))return"Pharmacy";
-  if(/\b(lab|laboratory|pathology)\b|लैब/i.test(t))return"Lab";
-  if(/\b(canteen|mid.?day meal|kitchen)\b|किचन|मिड.?डे/i.test(t))return"Kitchen / Mid-day meal";
-  if(/\b(playground|ground|library|staff ?room|lab)\b|मैदान|लाइब्रेरी/i.test(t))return"School common area";
-  if(/\b(ambulance)\b|एम्बुलेंस|एंबुलेंस/i.test(t))return"Ambulance";
-  if(/\b(field|visit|survey)\b|फील्ड|सर्वे/i.test(t))return"Field";
-  return"";
-}
-function cap(s){return s.charAt(0).toUpperCase()+s.slice(1).toLowerCase()}
-function detectTime(t){
-  const now=new Date(),d=new Date(now);
-  const relativePart=(t.match(/(?:kal|tomorrow|yesterday|parso|day before yesterday|परसों|कल)[^.!?।;]*/i)||[""])[0];
-  const pastCue=/\b(tha|thi|the|gaya|gayi|hua|hui|kiya|diya|was|were|yesterday)\b|था|थी|थे|गया|गई|हुआ|हुई|किया|दिया/i.test(relativePart);
-  if(/\b(parso|day before yesterday)\b|परसों/i.test(t))d.setDate(d.getDate()-(pastCue?2:-2));
-  else if(/\b(kal|tomorrow)\b|कल/i.test(t))d.setDate(d.getDate()+(pastCue?-1:1));
-  else if(/\b(yesterday)\b|बीते कल/i.test(t))d.setDate(d.getDate()-1);
+/* ---------------- storage ---------------- */
+function read(k, f) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? f; } catch (e) { return f; } }
+function write(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast("Could not save — browser storage is full or blocked"); } }
+const saveEntries = () => write(K.entries, entries);
+const saveSettings = () => write(K.settings, settings);
+const saveAudit = () => write(K.audit, audit);
 
-  let m=t.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje|बजे)/i);
-  if(m){
-    let h=+m[1],mi=m[2]?+m[2]:0;const u=m[3].toLowerCase();
-    if(h>23||mi>59)return toLocalInput(d);
-    const pm=/pm|p\.m/.test(u)||/(shaam|sham|raat|dopahar|dophar|शाम|रात|दोपहर)/i.test(t);
-    const am=/am|a\.m/.test(u)||/(subah|savere|सुबह|सवेरे)/i.test(t);
-    if(pm&&h<12)h+=12; else if(am&&h===12)h=0;
-    else if(!pm&&!am&&/baje|बजे/i.test(u)&&h<12){
-      const sameDay=d.toDateString()===now.toDateString();
-      const t1=new Date(d);t1.setHours(h,mi,0,0);const t2=new Date(d);t2.setHours(h+12,mi,0,0);
-      // same day: choose the most recent interpretation that is not in the future; otherwise keep old afternoon default for 1-6
-      if(sameDay){h=(t2<=now)?h+12:(t1<=now?h:(h<7?h+12:h))}
-      else if(h<7)h+=12;
-    }
-    d.setHours(h,mi,0,0);
-  }else if(/subah|savere|सुबह|सवेरे/i.test(t))d.setHours(9,0,0,0);
-  else if(/dopahar|dophar|दोपहर/i.test(t))d.setHours(14,0,0,0);
-  else if(/shaam|sham|शाम/i.test(t))d.setHours(18,0,0,0);
-  else if(/raat|रात/i.test(t))d.setHours(21,0,0,0);
-  return toLocalInput(d);
-}
-function clauses(t){return t.split(/(?<=[.!?।;])\s+|,\s*|\n+/).map(s=>s.trim()).filter(Boolean)}
-function parseLine(raw){
-  const text=raw.replace(/\s+/g," ").trim();
-  const cl=clauses(text);
-  // category
-  let category="Incident";
-  for(const c of ["handover","error","alert","incident"]){if(R[c].test(text)){category=cap(c);break}}
-  // severity
-  let severity="Medium";
-  if(R.high.test(text) && !/no (injury|harm|bleeding|error)|not serious|गलती नहीं|चोट नहीं|खून नहीं/i.test(text) && !/(wrong dose|overdose|wrong injection|medication error|galat \w+|fatal|death|died|unconscious|fire|गलत \S+|ओवरडोज़?|मौत|आग|बेहोश)[^.!?।;]{0,25}(\bnahi\b|\bnahin\b|\bnot\b|\bno\b|\bdid not\b|नहीं|नही)/i.test(text))severity="High";
-  else if(R.low.test(text) || /no harm|without injury|कोई चोट नहीं|मामूली चोट/i.test(text))severity="Low";
-  // follow-up
-  let follow="",fi=-1;
-  for(let i=cl.length-1;i>=0;i--){
-    const clause=cl[i];
-    const completed=/\b(already|completed|done|informed|told|called|checked|reviewed|resolved|fixed|sent|arranged)\b|पहले ही|सूचित कर दिया|बता दिया|जांच लिया|ठीक कर दिया|भेज दिया/i.test(clause);
-    const negated=/\b(no|not|never|without)\b.{0,28}\b(follow.?up|pending|action|check)\b|\b(follow.?up|pending|action)\b.{0,18}\b(no|not|none|nahi|nahin)\b|\b(koi|abhi)\b.{0,24}\b(pending|follow.?up)\b.{0,12}\b(nahi|nahin)\b|फॉलो.?अप नहीं|कोई काम बाकी नहीं|जांच की जरूरत नहीं/i.test(clause);
-    if(R.follow.test(clause) && !completed && !negated && R.strongFollow.test(clause)){follow=clause;fi=i;break}
-  }
-  // summary = everything except the follow-up clause
-  let summary=cl.filter((c,i)=>i!==fi).join(" ").trim()||text;
-  if(summary.length>180)summary=summary.slice(0,177).replace(/\s+\S*$/,"")+"…";
-  if(fi===0&&cl.length===1){summary=text;follow=R.strongFollow.test(text)?text:""}
+function sanitize(e) {
+  const s = v => String(v ?? "");
+  const okDate = v => s(v) && !isNaN(new Date(s(v)).getTime());
+  const w = e.why && typeof e.why === "object" ? e.why : {};
   return {
-    id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),
-    time:(()=>{const t=detectTime(cl.filter((c,i)=>i!==fi).join(" ")||text);return new Date(t)>new Date(Date.now()+36e5)?toLocalInput(new Date()):t})(),unit:detectUnit(text),category,severity,summary,follow,
-    orig:text,verified:false,flagged:false,
-    followStatus:follow?"Pending":"Not set",
-    createdAt:new Date().toISOString()
+    id: /^[\w-]{1,64}$/.test(s(e.id)) ? s(e.id) : P.uid(),
+    time: okDate(e.time) ? s(e.time).slice(0, 16) : P.toLocalInput(new Date()),
+    unit: s(e.unit).slice(0, 80), bed: s(e.bed).slice(0, 20),
+    category: P.CATS.includes(e.category) ? e.category : "Incident",
+    severity: P.SEVS.includes(e.severity) ? e.severity : "Medium",
+    summary: s(e.summary).slice(0, 1000), follow: s(e.follow).slice(0, 1000), owner: s(e.owner).slice(0, 80),
+    due: okDate(e.due) ? s(e.due).slice(0, 16) : "",
+    followStatus: P.STATUSES.includes(e.followStatus) ? e.followStatus : (e.follow ? "Pending" : "Not set"),
+    orig: s(e.orig).slice(0, 3000),
+    why: { category: s(w.category).slice(0, 160), severity: s(w.severity).slice(0, 160), follow: s(w.follow).slice(0, 160) },
+    privacy: Array.isArray(e.privacy) ? e.privacy.map(s).slice(0, 10) : [],
+    verified: e.verified === true, verifiedBy: s(e.verifiedBy).slice(0, 80), verifiedAt: s(e.verifiedAt),
+    flagged: e.flagged === true, createdBy: s(e.createdBy).slice(0, 80),
+    createdAt: okDate(e.createdAt) ? s(e.createdAt) : new Date().toISOString(), completedAt: s(e.completedAt)
   };
 }
-
-/* ---------- validation / issues ---------- */
-function issues(e){
-  const out=[];
-  if(!e.unit.trim())out.push("Unit missing");
-  if(!e.follow.trim() && (e.severity==="High" || (e.severity==="Medium" && e.followStatus!=="Not required")))out.push("No follow-up");
-  if(e.follow.trim() && (!e.followStatus || e.followStatus==="Not set"))out.push("Follow-up status missing");
-  if(!e.summary.trim())out.push("Summary empty");
-  if(new Date(e.time)>new Date(Date.now()+3600e3))out.push("Time in future");
-  return out;
-}
-const needsAttention=e=>e.flagged||issues(e).length>0;
-
-/* ---------- filters ---------- */
-function filtered(){
-  const q=$("fq").value.trim().toLowerCase(),u=$("fu").value,c=$("fc").value,s=$("fs").value,t=$("ft").value;
-  return entries.filter(e=>{
-    if(u&&e.unit!==u)return false;if(c&&e.category!==c)return false;if(s&&e.severity!==s)return false;
-    if(t==="flag"&&!needsAttention(e))return false;
-    if(t==="unver"&&e.verified)return false;
-    if(t==="ver"&&!e.verified)return false;
-    if(q&&!(`${e.unit} ${e.category} ${e.severity} ${e.summary} ${e.follow} ${e.orig}`.toLowerCase().includes(q)))return false;
-    return true;
-  }).sort((a,b)=>new Date(b.time)-new Date(a.time));
-}
-function refreshUnits(){
-  const cur=$("fu").value,units=[...new Set(entries.map(e=>e.unit).filter(Boolean))].sort();
-  $("fu").innerHTML='<option value="">All units</option>'+units.map(u=>`<option${u===cur?" selected":""}>${esc(u)}</option>`).join("");
-}
-function statTiles(list){
-  const hi=list.filter(e=>e.severity==="High").length,att=list.filter(needsAttention).length,
-        ver=list.filter(e=>e.verified).length,mf=list.filter(e=>issues(e).includes("No follow-up")).length,
-        pending=list.filter(e=>e.follow&&["Pending","In progress"].includes(e.followStatus)).length,
-        completed=list.filter(e=>e.follow&&e.followStatus==="Completed").length;
-  return `<div class="stat"><b>${list.length}</b><span>Entries</span></div>
-  <div class="stat hi"><b>${hi}</b><span>High severity</span></div>
-  <div class="stat wr"><b>${att}</b><span>Need attention</span></div>
-  <div class="stat wr"><b>${mf}</b><span>No follow-up</span></div>
-  <div class="stat"><b>${pending}</b><span>Open follow-ups</span></div>
-  <div class="stat"><b>${completed}</b><span>Completed follow-ups</span></div>
-  <div class="stat"><b>${ver}/${list.length}</b><span>Verified</span></div>`;
+function load() {
+  let raw = read(K.entries, null);
+  if (!Array.isArray(raw)) raw = read(K.legacy, []);
+  entries = (Array.isArray(raw) ? raw : []).map(sanitize);
+  audit = read(K.audit, []); if (!Array.isArray(audit)) audit = [];
+  settings = Object.assign(settings, read(K.settings, {}));
+  saveEntries();
 }
 
-/* ---------- render ---------- */
-function render(){
-  refreshUnits();
-  const list=filtered();
-  $("stats").innerHTML=statTiles(entries);
-  if(!list.length){
-    $("list").innerHTML=`<div class="card empty">${entries.length?"Koi entry filter se match nahi hui.":"Abhi koi entry nahi. Upar bolo ya paste karo — ya ek example chip dabao."}</div>`;
-  }else{
-    $("list").innerHTML=list.map(e=>{
-      const is=issues(e);
-      return `<article class="entry sev-${e.severity}${e.verified?" verified":""}${e.flagged?" flagged":""}" data-id="${e.id}">
-      <div class="head">
-        <span class="badge ${e.severity}">${e.severity}</span><span class="badge">${e.category}</span>
-        ${e.verified?'<span class="badge ok">✓ Verified</span>':""}
-        ${e.flagged?'<span class="badge issue">⚑ Flagged</span>':""}
-        ${is.map(i=>`<span class="badge issue">⚠ ${i}</span>`).join("")}
-        <div class="actions">
-          <button class="btn sm" data-a="ver">${e.verified?"Unverify":"✓ Verify"}</button>
-          <button class="btn sm" data-a="flag">${e.flagged?"Unflag":"⚑ Flag"}</button>
-          <button class="btn sm danger" data-a="del" aria-label="Delete">✕</button>
-        </div>
-      </div>
-      <div class="grid">
-        <div class="fld"><label>Timestamp</label><input type="datetime-local" data-f="time" value="${esc(e.time)}"></div>
-        <div class="fld ${e.unit.trim()?"":"miss"}"><label>Unit / Dept</label><input data-f="unit" value="${esc(e.unit)}" placeholder="e.g. Ward 3"></div>
-        <div class="fld"><label>Category</label><select data-f="category">${CATS.map(c=>`<option${c===e.category?" selected":""}>${c}</option>`).join("")}</select></div>
-        <div class="fld"><label>Severity <small style="font-weight:400;color:#b45309">Suggested — review required</small></label><select data-f="severity">${SEVS.map(c=>`<option${c===e.severity?" selected":""}>${c}</option>`).join("")}</select></div>
-        <div class="fld w2"><label>Summary</label><textarea data-f="summary">${esc(e.summary)}</textarea></div>
-        <div class="fld"><label>Follow-up action</label><textarea data-f="follow" placeholder="Kya karna hai, kaun karega, kab tak?">${esc(e.follow)}</textarea></div>
-        <div class="fld"><label>Follow-up status</label><select data-f="followStatus"><option${(e.followStatus||"Not set")==="Not set"?" selected":""}>Not set</option><option${(e.followStatus||"")==="Pending"?" selected":""}>Pending</option><option${(e.followStatus||"")==="In progress"?" selected":""}>In progress</option><option${(e.followStatus||"")==="Completed"?" selected":""}>Completed</option><option${(e.followStatus||"")==="Not required"?" selected":""}>Not required</option></select></div>
-      </div>
-      <div class="orig">🎙 ${esc(e.orig)}</div></article>`;
-    }).join("");
+/* ---------------- helpers ---------------- */
+function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
+function setMsg(t, kind) { const m = $("msg"); m.textContent = t; m.className = "msg" + (kind ? " " + kind : ""); }
+const fmt = v => { const d = new Date(v); if (isNaN(d)) return "—"; return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true }); };
+const fmtTime = v => { const d = new Date(v); if (isNaN(d)) return "—"; return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }); };
+function rel(v, now = Date.now()) {
+  const t = new Date(v).getTime(); if (isNaN(t)) return "";
+  let m = Math.round((t - now) / 60000); const late = m < 0; m = Math.abs(m);
+  const txt = m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim() : `${Math.round(m / 1440)} d`;
+  return late ? `overdue by ${txt}` : `in ${txt}`;
+}
+const short = (v, n = 60) => { const s = String(v ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const actor = () => settings.name.trim() || "Unnamed staff";
+const isOpen = e => e.follow.trim() && P.OPEN.includes(e.followStatus);
+const label = e => `${e.unit || "No unit"}${e.bed ? " · Bed " + e.bed : ""} — ${e.category}`;
+
+/* ---------------- tamper-evident audit chain ---------------- */
+function fnvHash(s) { return "fnv1a-" + P.fnv(s) + P.fnv(s.split("").reverse().join("")); }
+async function digest(s, alg) {
+  if (alg === "SHA-256" && window.crypto && crypto.subtle) {
+    const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
   }
-  renderSummary();
+  return fnvHash(s);
+}
+const canon = ev => JSON.stringify([ev.seq, ev.ts, ev.actor, ev.action, ev.entryId, ev.detail, ev.prevHash]);
+let chainQ = Promise.resolve();
+function logEvent(action, entryId, detail) {
+  chainQ = chainQ.then(async () => {
+    const prev = audit.length ? audit[audit.length - 1].hash : "GENESIS";
+    const alg = window.crypto && crypto.subtle ? "SHA-256" : "FNV";
+    const ev = { seq: audit.length + 1, ts: new Date().toISOString(), actor: actor(), action, entryId: entryId || "", detail: String(detail || ""), prevHash: prev, alg };
+    ev.hash = await digest(canon(ev), alg);
+    audit.push(ev); saveAudit();
+    if (tab === "audit") renderAudit();
+  }).catch(() => {});
+  return chainQ;
+}
+async function verifyChain(list) {
+  let prev = "GENESIS";
+  for (const ev of list) {
+    if (ev.prevHash !== prev) return { ok: false, at: ev.seq };
+    const h = await digest(canon(ev), ev.alg);
+    if (h !== ev.hash) return { ok: false, at: ev.seq };
+    prev = ev.hash;
+  }
+  return { ok: true, count: list.length };
 }
 
-/* ---------- summary & export ---------- */
-function scopeText(){
-  const p=[];["fu","fc","fs","ft"].forEach(id=>{const v=$(id).value;if(v)p.push($(id).selectedOptions[0].textContent)});
-  if($("fq").value.trim())p.push(`“${$("fq").value.trim()}”`);
-  return p.length?p.join(", "):"all entries";
+/* ---------------- logging records ---------------- */
+function addFromText(txt) {
+  const lines = txt.split(/\n+/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) { setMsg("Type or speak an update first.", "err"); $("inp").focus(); return 0; }
+  const now = new Date(); fresh = new Set();
+  let masked = 0;
+  lines.forEach(l => {
+    const e = sanitize(Object.assign(P.parse(l, now), { createdBy: settings.name }));
+    entries.push(e); fresh.add(e.id); masked += e.privacy.length;
+    logEvent("Created", e.id, `${label(e)} / ${e.severity}${e.privacy.length ? " · masked: " + e.privacy.join(", ") : ""}`);
+  });
+  ["fq", "fu", "fc", "fs", "ft"].forEach(id => { $(id).value = ""; });
+  saveEntries(); render();
+  const first = document.querySelector(".entry.fresh"); if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
+  setMsg(`${lines.length} record${lines.length > 1 ? "s" : ""} logged. Check the suggestions, fix anything wrong, then verify.${masked ? " Identifiers were masked." : ""}`, "good");
+  return lines.length;
 }
-function buildSummary(list){
-  const by=(k)=>list.reduce((a,e)=>(a[e[k]||"Unassigned"]=(a[e[k]||"Unassigned"]||0)+1,a),{});
-  const line=e=>`• [${fmt(e.time)}] ${e.unit||"Unassigned"} — ${e.category}: ${e.summary}${e.follow?`\n    ↳ Follow-up: ${e.follow} [${e.followStatus||"Pending"}]`:"\n    ↳ Follow-up: ⚠ NOT SET"}${e.verified?"":"  (unverified)"}`;
-  const L=[];
-  L.push("VANIAUDIT — SHIFT / AUDIT SUMMARY");
-  L.push(`Site: ${$("site").value||"—"}   Shift: ${$("shift").value}   Reporter: ${$("staff").value||"—"}`);
-  L.push(`Generated: ${new Date().toLocaleString("en-IN")}   Scope: ${scopeText()}`);
+$("add").onclick = () => { if (addFromText($("inp").value)) { $("inp").value = ""; toast("Logged — please review"); } };
+$("inp").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); $("add").click(); } });
+$("clr").onclick = () => { $("inp").value = ""; setMsg(""); $("inp").focus(); };
+
+const EX = [
+  "ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.",
+  "Pharmacy mein insulin stock 2 vials bacha hai, store team ko aaj 5 baje tak restock karna hai.",
+  "Night shift handover: Ward 5 mein 12 patients stable, bed 9 ka IV change morning team ko check karna hai.",
+  "आईसीयू बेड 2 का ऑक्सीजन सिलेंडर खत्म होने वाला है, बायोमेडिकल टीम को तुरंत बदलना है।",
+  "Ward 3 mein bed 7 ka patient gir gaya, sir pe halki chot hai. Doctor ko abhi check karna hai.",
+  "OPD mein patient ko मामूली rash hua, doctor review required.",
+  "Ward 2 mein patient ko galat injection lag gaya, sister ne turant doctor ko bataya."
+];
+$("examples").innerHTML = '<span class="hint">Try:</span>' + EX.map((t, i) => `<button class="chip" type="button" data-i="${i}">${esc(short(t, 48))}</button>`).join("");
+$("examples").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; const ta = $("inp"); ta.value += (ta.value ? "\n" : "") + EX[+b.dataset.i]; ta.focus(); };
+$("demo").onclick = () => {
+  const now = new Date(); fresh = new Set();
+  EX.forEach(t => { const e = sanitize(Object.assign(P.parse(t, now), { createdBy: settings.name || "Demo" })); entries.push(e); fresh.add(e.id); logEvent("Created", e.id, `${label(e)} / ${e.severity} (demo)`); });
+  saveEntries(); render(); toast(`${EX.length} demo records added`);
+};
+$("exportJson").onclick = () => download(`vaniaudit-backup-${P.toLocalInput(new Date()).slice(0, 10)}.json`, JSON.stringify({ app: "VaniAudit", version: 2, exportedAt: new Date().toISOString(), entries, audit }, null, 2), "application/json");
+
+function arm(btn, label, fn) {
+  if (btn.dataset.arm) { delete btn.dataset.arm; btn.classList.remove("armed"); btn.textContent = label; fn(); return; }
+  btn.dataset.arm = 1; btn.classList.add("armed"); btn.textContent = "Tap again to confirm";
+  setTimeout(() => { if (btn.isConnected && btn.dataset.arm) { delete btn.dataset.arm; btn.classList.remove("armed"); btn.textContent = label; } }, 3000);
+}
+$("wipe").onclick = function () { arm(this, "Reset all data", () => { entries = []; audit = []; fresh = new Set(); saveEntries(); saveAudit(); render(); renderAudit(); toast("All records and the audit log were reset"); }); };
+
+/* ---------------- editing ---------------- */
+function updateField(e, f, to) {
+  const from = e[f]; if (from === to) return;
+  e[f] = to;
+  if (f === "follow") {
+    if (to.trim() && e.followStatus === "Not set") e.followStatus = "Pending";
+    if (!to.trim() && P.OPEN.includes(e.followStatus)) e.followStatus = "Not set";
+  }
+  if (f === "followStatus") e.completedAt = to === "Completed" ? new Date().toISOString() : "";
+  logEvent(f === "followStatus" ? "Status changed" : "Edited", e.id, `${LABEL[f]}: “${short(from, 50)}” → “${short(to, 50)}”`);
+  if (e.verified) { e.verified = false; e.verifiedBy = ""; logEvent("Unverified", e.id, "Automatically unverified because the record changed"); }
+  saveEntries(); render();
+}
+$("list").addEventListener("change", ev => {
+  const f = ev.target.dataset.f; if (!f) return;
+  const e = entries.find(x => x.id === ev.target.closest(".entry").dataset.id);
+  if (e) updateField(e, f, ev.target.value);
+});
+$("list").addEventListener("click", ev => {
+  const b = ev.target.closest("[data-a]"); if (!b) return;
+  const i = entries.findIndex(x => x.id === b.closest(".entry").dataset.id); if (i < 0) return;
+  const e = entries[i], a = b.dataset.a;
+  if (a === "ver") {
+    if (!e.verified) {
+      const is = P.issues(e);
+      if (is.length) { toast("Fix before verifying: " + is.join(", ")); return; }
+      e.verified = true; e.verifiedBy = actor(); e.verifiedAt = new Date().toISOString();
+      logEvent("Verified", e.id, `${label(e)} · record fingerprint ${P.fingerprint(e)}`);
+      if (!settings.name.trim()) toast("Verified. Add your name in “Logged by” so verifications are attributed.");
+    } else { e.verified = false; e.verifiedBy = ""; logEvent("Unverified", e.id, label(e)); }
+  }
+  if (a === "flag") { e.flagged = !e.flagged; logEvent(e.flagged ? "Flagged" : "Unflagged", e.id, label(e)); }
+  if (a === "del") { arm(b, "✕", () => { entries.splice(i, 1); logEvent("Deleted", e.id, `${label(e)}: ${short(e.summary, 80)}`); saveEntries(); render(); toast("Record deleted — kept in the audit trail"); }); return; }
+  saveEntries(); render();
+});
+
+/* ---------------- filters + stats ---------------- */
+function filtered() {
+  const q = $("fq").value.trim().toLowerCase(), u = $("fu").value, c = $("fc").value, s = $("fs").value, t = $("ft").value;
+  return entries.filter(e => {
+    if (u && e.unit !== u) return false; if (c && e.category !== c) return false; if (s && e.severity !== s) return false;
+    if (t === "flag" && !(e.flagged || P.issues(e).length)) return false;
+    if (t === "unver" && e.verified) return false;
+    if (t === "ver" && !e.verified) return false;
+    if (t === "open" && !isOpen(e)) return false;
+    if (q && !`${e.unit} ${e.bed} ${e.category} ${e.severity} ${e.summary} ${e.follow} ${e.owner} ${e.orig}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+function unitOptions(sel, cur) {
+  const units = [...new Set(entries.map(e => e.unit).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">All units</option>' + units.map(u => `<option${u === cur ? " selected" : ""}>${esc(u)}</option>`).join("");
+}
+function statTiles(list, now = Date.now()) {
+  const hi = list.filter(e => e.severity === "High").length;
+  const att = list.filter(e => e.flagged || P.issues(e).length).length;
+  const open = list.filter(isOpen).length;
+  const late = list.filter(e => P.followState(e, now) === "overdue").length;
+  const ver = list.filter(e => e.verified).length;
+  return `<div class="stat"><b>${list.length}</b><span>Records</span></div>
+  <div class="stat hi"><b>${hi}</b><span>High severity</span></div>
+  <div class="stat md"><b>${att}</b><span>Need attention</span></div>
+  <div class="stat"><b>${open}</b><span>Open follow-ups</span></div>
+  <div class="stat hi"><b>${late}</b><span>Overdue</span></div>
+  <div class="stat lo"><b>${ver}/${list.length}</b><span>Verified</span></div>`;
+}
+
+/* ---------------- render: log ---------------- */
+function entryCard(e, now) {
+  const is = P.issues(e, now), hs = P.hints(e), fs = P.followState(e, now);
+  const opt = (arr, v) => arr.map(x => `<option${x === v ? " selected" : ""}>${esc(x)}</option>`).join("");
+  const why = [
+    e.why.category && `<span><b>Category</b> ← ${esc(e.why.category)}</span>`,
+    e.why.severity && `<span><b>Severity</b> ← ${esc(e.why.severity)}</span>`,
+    e.why.follow && `<span><b>Follow-up</b> ← ${esc(e.why.follow)}</span>`
+  ].filter(Boolean).join("");
+  return `<article class="entry sev-${e.severity}${e.verified ? " verified" : ""}${e.flagged ? " flagged" : ""}${fresh.has(e.id) ? " fresh" : ""}" data-id="${esc(e.id)}">
+  <div class="head">
+    <div class="badges">
+      <span class="badge ${e.severity}">${e.severity}</span><span class="badge">${e.category}</span>
+      ${fs === "overdue" ? `<span class="badge late">Overdue</span>` : fs === "soon" ? `<span class="badge soon">Due ${esc(rel(e.due, now))}</span>` : ""}
+      ${e.verified ? `<span class="badge ok">✓ Verified by ${esc(e.verifiedBy || "staff")}</span>` : ""}
+      ${e.flagged ? `<span class="badge issue">⚑ Flagged</span>` : ""}
+      ${e.privacy.length ? `<span class="badge priv" title="${esc(e.privacy.join(", "))}">🔒 Masked: ${esc(e.privacy.join(", "))}</span>` : ""}
+      ${is.map(i => `<span class="badge issue">⚠ ${esc(i)}</span>`).join("")}
+      ${hs.map(i => `<span class="badge hint">${esc(i)}</span>`).join("")}
+    </div>
+    <div class="actions">
+      <button class="btn sm${e.verified ? "" : " pri"}" type="button" data-a="ver">${e.verified ? "Unverify" : "✓ Verify"}</button>
+      <button class="btn sm" type="button" data-a="flag">${e.flagged ? "Unflag" : "⚑ Flag"}</button>
+      <button class="btn sm danger" type="button" data-a="del" aria-label="Delete record">✕</button>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="fld"><label>Event time</label><input type="datetime-local" data-f="time" value="${esc(e.time)}"></div>
+    <div class="fld${e.unit.trim() ? "" : " miss"}"><label>Unit / ward</label><input data-f="unit" value="${esc(e.unit)}" placeholder="e.g. Ward 3"></div>
+    <div class="fld"><label>Bed</label><input data-f="bed" value="${esc(e.bed)}" placeholder="—"></div>
+    <div class="fld"><label>Category</label><select data-f="category">${opt(P.CATS, e.category)}</select></div>
+    <div class="fld"><label>Severity (suggested)</label><select data-f="severity">${opt(P.SEVS, e.severity)}</select></div>
+    <div class="fld"><label>Follow-up status</label><select data-f="followStatus">${opt(P.STATUSES, e.followStatus)}</select></div>
+    <div class="fld"><label>Owner</label><input data-f="owner" value="${esc(e.owner)}" placeholder="Who will do it?"></div>
+    <div class="fld"><label>Due</label><input type="datetime-local" data-f="due" value="${esc(e.due)}"></div>
+    <div class="fld w2${e.summary.trim() ? "" : " miss"}"><label>Summary</label><textarea data-f="summary">${esc(e.summary)}</textarea></div>
+    <div class="fld w2"><label>Follow-up action</label><textarea data-f="follow" placeholder="Kya karna hai?">${esc(e.follow)}</textarea></div>
+  </div>
+  ${why ? `<div class="why">${why}</div>` : ""}
+  <div class="orig"><span>🎙 As spoken:</span>${esc(e.orig)}</div>
+  </article>`;
+}
+function render() {
+  const now = Date.now();
+  unitOptions($("fu"), $("fu").value);
+  const list = filtered();
+  $("stats").innerHTML = statTiles(entries, now);
+  if (!list.length) {
+    $("list").innerHTML = entries.length
+      ? `<div class="empty">No records match these filters.</div>`
+      : `<div class="empty"><b>Your shift log is empty.</b><ol><li>Tap the mic and speak an update — or tap a “Try” example.</li><li>Check the suggested unit, severity, owner and due time.</li><li>Verify, then open Handover to share the SBAR summary.</li></ol></div>`;
+  } else $("list").innerHTML = list.map(e => entryCard(e, now)).join("");
+  const open = entries.filter(isOpen), late = open.filter(e => P.followState(e, now) === "overdue").length;
+  const c = $("tabTaskCount"); c.hidden = !open.length; c.textContent = late ? `${late} late` : open.length; c.className = "count" + (late ? "" : " calm");
+  if (tab === "tasks") renderTasks();
+  if (tab === "handover") renderHandover();
+  setTimeout(() => { fresh = new Set(); }, 2500);
+}
+["fq", "fu", "fc", "fs", "ft"].forEach(id => $(id).addEventListener("input", render));
+
+/* ---------------- render: follow-ups ---------------- */
+function renderTasks() {
+  const now = Date.now();
+  const rank = { overdue: 0, soon: 1, open: 2 }, sevR = { High: 0, Medium: 1, Low: 2 };
+  const open = entries.filter(isOpen).sort((a, b) => {
+    const sa = P.followState(a, now), sb = P.followState(b, now);
+    if (rank[sa] !== rank[sb]) return rank[sa] - rank[sb];
+    const da = a.due ? new Date(a.due).getTime() : Infinity, db = b.due ? new Date(b.due).getTime() : Infinity;
+    return da - db || sevR[a.severity] - sevR[b.severity];
+  });
+  const done = entries.filter(e => e.follow.trim() && e.followStatus === "Completed").sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || ""));
+  const late = open.filter(e => P.followState(e, now) === "overdue").length;
+  const soon = open.filter(e => P.followState(e, now) === "soon").length;
+  $("taskStats").innerHTML = `<div class="stat"><b>${open.length}</b><span>Open</span></div><div class="stat hi"><b>${late}</b><span>Overdue</span></div>
+    <div class="stat md"><b>${soon}</b><span>Due within 2 h</span></div><div class="stat"><b>${open.filter(e => !e.owner.trim()).length}</b><span>No owner</span></div>
+    <div class="stat lo"><b>${done.length}</b><span>Completed</span></div>`;
+  const card = (e, isDone) => {
+    const fs = P.followState(e, now);
+    return `<div class="task ${fs}" data-id="${esc(e.id)}">
+      <div class="task-main">
+        <div class="task-title">${esc(e.follow)}</div>
+        <div class="task-meta"><span class="badge ${e.severity}">${e.severity}</span><span>${esc(e.unit || "No unit")}${e.bed ? " · Bed " + esc(e.bed) : ""}</span>
+          <span>Owner: ${esc(e.owner || "not assigned")}</span>
+          <span class="${fs === "overdue" ? "late" : ""}">${isDone ? "Completed " + esc(fmt(e.completedAt)) : e.due ? `Due ${esc(fmt(e.due))} (${esc(rel(e.due, now))})` : "No due time"}</span>
+          ${isDone ? "" : `<span>${esc(e.followStatus)}</span>`}</div>
+        <div class="task-ctx">${esc(short(e.summary, 160))}</div>
+      </div>
+      <div class="task-act">${isDone ? `<button class="btn sm" type="button" data-t="Pending">Reopen</button>`
+        : `${e.followStatus !== "In progress" ? `<button class="btn sm" type="button" data-t="In progress">Start</button>` : ""}<button class="btn sm pri" type="button" data-t="Completed">Mark done</button>`}</div>
+    </div>`;
+  };
+  $("taskList").innerHTML = open.length ? open.map(e => card(e, false)).join("") : `<div class="empty">No open follow-ups. Anything ending in “karna hai”, “check kare” or “required” shows up here.</div>`;
+  $("doneList").innerHTML = done.length ? done.slice(0, 20).map(e => card(e, true)).join("") : `<div class="hint">Nothing completed yet.</div>`;
+}
+["taskList", "doneList"].forEach(id => $(id).addEventListener("click", ev => {
+  const b = ev.target.closest("[data-t]"); if (!b) return;
+  const e = entries.find(x => x.id === b.closest(".task").dataset.id); if (!e) return;
+  updateField(e, "followStatus", b.dataset.t);
+  toast(b.dataset.t === "Completed" ? "Marked done" : b.dataset.t === "In progress" ? "Started" : "Reopened");
+}));
+
+/* ---------------- handover (SBAR) ---------------- */
+function handoverList() {
+  const now = Date.now(), w = settings.window, cutoff = w === "all" ? null : now - (+w) * 3600e3;
+  return entries.filter(e => (!settings.unit || e.unit === settings.unit) &&
+    (!cutoff || new Date(e.time).getTime() >= cutoff || new Date(e.createdAt).getTime() >= cutoff || isOpen(e)))
+    .sort((a, b) => new Date(a.time) - new Date(b.time));
+}
+function buildSBAR(list) {
+  const now = Date.now(), L = [];
+  const where = e => `${e.unit || "Unit?"}${e.bed ? " bed " + e.bed : ""}`;
+  const count = c => list.filter(e => e.category === c).length;
+  const open = list.filter(isOpen).sort((a, b) => (a.due ? new Date(a.due) : Infinity) - (b.due ? new Date(b.due) : Infinity));
+  const late = open.filter(e => P.followState(e, now) === "overdue");
+  const issuesList = list.filter(e => P.issues(e, now).length);
+  L.push("VANIAUDIT SHIFT HANDOVER (SBAR)");
+  L.push(`Site: ${settings.site || "—"} | Shift: ${settings.shift} | Handed over by: ${actor()}`);
+  L.push(`Generated: ${new Date().toLocaleString("en-IN")} | Covers: ${settings.window === "all" ? "all records" : "last " + settings.window + " h"} + all open follow-ups | Unit: ${settings.unit || "all"}`);
   L.push("");
-  const c=by("category"),s=by("severity");
-  L.push(`Total ${list.length} | Incidents ${c.Incident||0} | Errors ${c.Error||0} | Alerts ${c.Alert||0} | Handovers ${c.Handover||0}`);
-  L.push(`High ${s.High||0} | Medium ${s.Medium||0} | Low ${s.Low||0} | Verified ${list.filter(e=>e.verified).length}/${list.length}`);
-  L.push(`Open follow-ups ${list.filter(e=>e.follow&&["Pending","In progress"].includes(e.followStatus)).length} | Completed follow-ups ${list.filter(e=>e.follow&&e.followStatus==="Completed").length}`);
-  const sec=(title,arr)=>{if(arr.length){L.push("");L.push(title);arr.forEach(e=>L.push(line(e)))}};
-  const chron=[...list].sort((a,b)=>new Date(a.time)-new Date(b.time));
-  sec("🔴 HIGH SEVERITY",chron.filter(e=>e.severity==="High"));
-  sec("⏳ PENDING / IN-PROGRESS FOLLOW-UPS",chron.filter(e=>e.follow&&["Pending","In progress"].includes(e.followStatus))); 
-  sec("✓ COMPLETED FOLLOW-UPS",chron.filter(e=>e.follow&&e.followStatus==="Completed"));
-  sec("⚠ MISSING FOLLOW-UP / DETAILS",chron.filter(e=>issues(e).length&&e.severity!=="High"));
-  sec("🔁 HANDOVER NOTES",chron.filter(e=>e.category==="Handover"));
-  L.push("");L.push("BY UNIT");
-  Object.entries(by("unit")).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>L.push(`  ${k}: ${v}`));
-  if(!list.length)L.push("(no entries)");
+  L.push("S — SITUATION");
+  L.push(`• ${list.length} records: ${count("Error")} errors, ${count("Incident")} incidents, ${count("Alert")} alerts, ${count("Handover")} handover notes`);
+  L.push(`• ${list.filter(e => e.severity === "High").length} high severity | ${open.length} open follow-ups (${late.length} overdue) | ${list.filter(e => e.verified).length}/${list.length} verified`);
+  L.push("");
+  L.push("B — BACKGROUND (what happened)");
+  if (!list.length) L.push("• No records in this window.");
+  list.forEach(e => L.push(`• ${fmtTime(e.time)} ${where(e)} — ${e.category}/${e.severity}: ${e.summary}${e.verified ? "" : " (not verified)"}`));
+  L.push("");
+  L.push("A — ASSESSMENT (watch closely)");
+  const hi = list.filter(e => e.severity === "High"), al = list.filter(e => e.category === "Alert" && e.severity !== "High");
+  if (!hi.length && !al.length && !issuesList.length) L.push("• Nothing high-risk recorded.");
+  hi.forEach(e => L.push(`• HIGH — ${where(e)}: ${e.summary}`));
+  al.forEach(e => L.push(`• Alert — ${where(e)}: ${e.summary}`));
+  issuesList.forEach(e => L.push(`• Incomplete record — ${where(e)}: ${P.issues(e, now).join(", ")}`));
+  L.push("");
+  L.push("R — RECOMMENDATION (next shift must do)");
+  if (!open.length) L.push("• No open follow-ups.");
+  open.forEach((e, i) => {
+    const fs = P.followState(e, now);
+    L.push(`${i + 1}. ${fs === "overdue" ? "[OVERDUE] " : ""}${e.follow} — ${e.owner || "owner not assigned"} — ${e.due ? "due " + fmt(e.due) : "no due time"} — ${where(e)} [${e.followStatus}]`);
+  });
+  const done = list.filter(e => e.follow.trim() && e.followStatus === "Completed");
+  if (done.length) { L.push(""); L.push("Completed this shift"); done.forEach(e => L.push(`✓ ${e.follow} — ${where(e)}`)); }
+  L.push("");
+  L.push("Prototype record. Severity and follow-ups are suggestions reviewed by staff, not clinical decisions.");
   return L.join("\n");
 }
-function buildCsv(list){
-  const q=v=>{let t=String(v??"");if(/^[=+\-@\t\r]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
-  const head=["Timestamp","Unit","Category","Severity","Summary", "Follow-up Action","Follow-up Status","Verified","Flagged","Issues","Original Text"];
-  const rows=[...list].sort((a,b)=>new Date(a.time)-new Date(b.time)).map(e=>[e.time.replace("T"," "),e.unit,e.category,e.severity,e.summary,e.follow,e.followStatus||"Not set",e.verified?"Yes":"No",e.flagged?"Yes":"No",issues(e).join("; "),e.orig].map(q).join(","));
-  return [head.map(q).join(","),...rows].join("\n");
+function buildCsv(list) {
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const head = ["Event time", "Unit", "Bed", "Category", "Severity", "Summary", "Follow-up action", "Owner", "Due", "Follow-up status", "Verified", "Verified by", "Flagged", "Issues", "Masked identifiers", "Logged by", "As spoken"];
+  const rows = list.map(e => [e.time.replace("T", " "), e.unit, e.bed, e.category, e.severity, e.summary, e.follow, e.owner, e.due.replace("T", " "), e.followStatus,
+    e.verified ? "Yes" : "No", e.verifiedBy, e.flagged ? "Yes" : "No", P.issues(e).join("; "), e.privacy.join("; "), e.createdBy, e.orig].map(q).join(","));
+  return [head.map(q).join(","), ...rows].join("\r\n");
 }
-function renderSummary(){
-  const list=filtered();
-  $("scope").textContent=scopeText();
-  $("sstats").innerHTML=statTiles(list);
-  $("out").textContent=showCsvMode?buildCsv(list):buildSummary(list);
-  const bu=list.reduce((a,e)=>(a[e.unit||"Unassigned"]=(a[e.unit||"Unassigned"]||0)+1,a),{}),mx=Math.max(1,...Object.values(bu));
-  $("bars").innerHTML=Object.entries(bu).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="bar-r"><span>${esc(k)}</span><div class="t"><i style="width:${v/mx*100}%"></i></div><b>${v}</b></div>`).join("");
+function renderHandover() {
+  unitOptions($("hUnit"), settings.unit);
+  const list = handoverList();
+  $("hStats").innerHTML = statTiles(list);
+  $("out").textContent = showCsv ? buildCsv(list) : buildSBAR(list);
 }
-async function copy(text,label){
-  try{await navigator.clipboard.writeText(text);toast(label+" copied ✓");return}catch(e){}
-  try{
-    const ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();
-    const ok=document.execCommand("copy");ta.remove();if(ok){toast(label+" copied ✓");return}
-  }catch(e){}
-  toast("Copy blocked — text ko select karke copy karo");
-  const r=document.createRange();r.selectNodeContents($("out"));const s=getSelection();s.removeAllRanges();s.addRange(r);
+function download(name, text, type) {
+  const blob = new Blob([type === "text/csv" ? "﻿" + text : text], { type: type + ";charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
-
-/* ---------- actions ---------- */
-function addFromText(txt){
-  const lines=txt.split(/\n+/).map(s=>s.trim()).filter(Boolean);
-  if(!lines.length){setMsg("Pehle kuch bolo ya paste karo.",true);return 0}
-  lines.forEach(l=>entries.push(parseLine(l)));
-  save();render();return lines.length;
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + " copied"); return; } catch (e) {}
+  try { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy"); ta.remove(); if (ok) { toast(what + " copied"); return; } } catch (e) {}
+  toast("Copy was blocked — select the text and copy it manually");
 }
-function setMsg(t,err){const m=$("msg");m.textContent=t;m.className="msg"+(err?" err":"")}
-$("add").onclick=()=>{
-  const n=addFromText($("inp").value);
-  if(n){$("inp").value="";setMsg(`${n} entr${n>1?"ies":"y"} logged. Neeche check karke ✓ Verify karo.`);toast("Logged ✓")}
+$("hWindow").onchange = e => { settings.window = e.target.value; saveSettings(); renderHandover(); };
+$("hUnit").onchange = e => { settings.unit = e.target.value; saveSettings(); renderHandover(); };
+$("hShift").onchange = e => { settings.shift = e.target.value; saveSettings(); renderHandover(); };
+$("hSite").oninput = e => { settings.site = e.target.value; saveSettings(); renderHandover(); };
+$("cpSum").onclick = () => { const t = buildSBAR(handoverList()); copy(t, "Handover"); logEvent("Handover copied", "", `${handoverList().length} records`); };
+$("share").onclick = async () => {
+  const t = buildSBAR(handoverList());
+  logEvent("Handover shared", "", `${handoverList().length} records`);
+  if (navigator.share) { try { await navigator.share({ title: "VaniAudit shift handover", text: t }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+  window.open("https://wa.me/?text=" + encodeURIComponent(t), "_blank", "noopener");
 };
-$("inp").addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();$("add").click()}});
-$("clr").onclick=()=>{$("inp").value="";setMsg("");$("inp").focus()};
-
-const EX=[
- "ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.",
- "Ward 3 mein oxygen cylinder ka stock low hai, 2 cylinder bache hain. Store se 10 cylinder mangwana hai.",
- "OPD mein ek patient ko antibiotic injection ke baad rash aur khujli hui, adverse reaction hai. Doctor se review karwana hai.",
- "Night shift handover: Ward 5 mein 12 patients stable, bed 9 ka IV change karna pending hai, morning team check kare.",
- "Ward 6 mein 3 patients ko fever mila, possible infection outbreak alert. Infection control team ko kal tak report bhejni hai.",
- "Ward 2 mein patient ko galat injection lag gaya, sister ne turant doctor ko bataya.",
- "वार्ड 6 में एक मरीज बिस्तर से गिर गया, मामूली चोट आई। डॉक्टर को सूचित करना है।"
-];
-$("examples").innerHTML='<span class="hint" style="align-self:center">Try:</span>'+EX.map((t,i)=>`<button class="chip" data-i="${i}">${esc(t.slice(0,46))}…</button>`).join("");
-$("examples").onclick=e=>{const b=e.target.closest(".chip");if(b){const ta=$("inp");ta.value+=(ta.value?"\n":"")+EX[+b.dataset.i];ta.focus()}};
-
-$("demo").onclick=()=>{
-  const have=new Set(entries.map(e=>e.orig));
-  const fresh=EX.filter(t=>!have.has(t.replace(/\s+/g," ").trim()));
-  if(!fresh.length){toast("Demo entries already loaded");return}
-  fresh.forEach(t=>entries.push(parseLine(t)));save();render();toast(fresh.length+" demo entries added");
-};
-$("wipe").onclick=function(){
-  if(this.dataset.arm){entries=[];save();render();this.textContent="Delete all";delete this.dataset.arm;toast("All entries deleted")}
-  else{this.dataset.arm=1;this.textContent="Sure? Tap again";setTimeout(()=>{this.textContent="Delete all";delete this.dataset.arm},3000)}
+$("dlCsv").onclick = () => { download(`vaniaudit-${P.toLocalInput(new Date()).slice(0, 10)}.csv`, buildCsv(handoverList()), "text/csv"); toast("CSV downloaded"); };
+$("showCsv").onclick = function () { showCsv = !showCsv; this.textContent = showCsv ? "Show SBAR" : "Show CSV"; renderHandover(); };
+$("speak").onclick = function () {
+  if (!("speechSynthesis" in window)) { toast("Read aloud isn't supported in this browser"); return; }
+  if (speechSynthesis.speaking) { speechSynthesis.cancel(); this.textContent = "Read aloud"; return; }
+  const text = buildSBAR(handoverList()).replace(/[•✓|—]/g, " ").replace(/\bS\s+SITUATION/, "Situation").replace(/\bB\s+BACKGROUND/, "Background").replace(/\bA\s+ASSESSMENT/, "Assessment").replace(/\bR\s+RECOMMENDATION/, "Recommendation");
+  const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().find(x => /en-IN|hi-IN/i.test(x.lang)); if (v) u.voice = v; u.lang = v ? v.lang : "en-IN"; u.rate = 1;
+  u.onend = u.onerror = () => { this.textContent = "Read aloud"; };
+  speechSynthesis.speak(u); this.textContent = "Stop reading";
 };
 
-/* edit / verify / flag / delete (event delegation) */
-$("list").addEventListener("change",ev=>{
-  const f=ev.target.dataset.f;if(!f)return;
-  const id=ev.target.closest(".entry").dataset.id,e=entries.find(x=>x.id===id);if(!e)return;
-  e[f]=ev.target.value;
-  if(f==="follow" && e.follow.trim() && (!e.followStatus || e.followStatus==="Not set"))e.followStatus="Pending";
-  if(f==="followStatus" && e.followStatus==="Not required")e.followStatus="Not required";
-  if(f==="follow" && !e.follow.trim())e.followStatus="Not set";
-  e.verified=false;save();render();
-});
-$("list").addEventListener("click",ev=>{
-  const b=ev.target.closest("[data-a]");if(!b)return;
-  const id=b.closest(".entry").dataset.id,i=entries.findIndex(x=>x.id===id);if(i<0)return;
-  const a=b.dataset.a,e=entries[i];
-  if(a==="ver"){
-    if(!e.verified && issues(e).length){toast("Verify se pehle issues fix karein: "+issues(e).join(", "));return}
-    e.verified=!e.verified;
+/* ---------------- audit view ---------------- */
+async function renderAudit() {
+  const el = $("chain");
+  if (!audit.length) { el.className = "chain"; el.textContent = "No events yet. Log a record to start the chain."; }
+  else {
+    const r = await verifyChain(audit);
+    el.className = "chain " + (r.ok ? "ok" : "bad");
+    el.textContent = r.ok ? `✓ Chain intact — ${r.count} events, each linked to the previous by ${audit[audit.length - 1].alg === "SHA-256" ? "SHA-256" : "a fallback hash (open over HTTPS for SHA-256)"}.`
+      : `✗ Chain broken at event #${r.at}. A stored event was changed or removed.`;
   }
-  if(a==="flag")e.flagged=!e.flagged;
-  if(a==="del"){entries.splice(i,1);toast("Entry deleted")}
-  save();render();
-});
-["fq","fu","fc","fs","ft"].forEach(id=>$(id).addEventListener("input",render));
-["shift","staff","site"].forEach(id=>$(id).addEventListener("input",renderSummary));
-
-/* tabs */
-function tab(sum){
-  $("viewLog").classList.toggle("hidden",sum);$("viewSum").classList.toggle("hidden",!sum);
-  $("tabLog").classList.toggle("on",!sum);$("tabSum").classList.toggle("on",sum);
-  if(sum)renderSummary();
+  const byId = Object.fromEntries(entries.map(e => [e.id, e]));
+  $("auditList").innerHTML = audit.slice().reverse().slice(0, 300).map(ev => `<li>
+    <span class="seq">#${ev.seq}</span><span><span class="act">${esc(ev.action)}</span> · ${esc(ev.actor)} · ${esc(fmt(ev.ts))}${ev.entryId && !byId[ev.entryId] && ev.action !== "Deleted" ? " · record since deleted" : ""}</span>
+    <span class="hash" title="${esc(ev.hash)}">${esc(String(ev.hash).slice(0, 10))}</span>
+    <span class="det">${esc(ev.detail)}</span></li>`).join("");
 }
-$("tabLog").onclick=()=>tab(false);$("tabSum").onclick=()=>tab(true);
-$("cpSum").onclick=()=>{showCsvMode=false;renderSummary();copy(buildSummary(filtered()),"Summary")};
-$("dlCsv").onclick=()=>{const b=new Blob(["\ufeff"+buildCsv(filtered())],{type:"text/csv;charset=utf-8"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="vaniaudit-shift-"+toLocalInput(new Date()).replace(/[:T]/g,"-")+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("CSV downloaded ✓")};
-$("cpCsv").onclick=()=>copy(buildCsv(filtered()),"CSV");
-$("showCsv").onclick=function(){showCsvMode=!showCsvMode;this.textContent=showCsvMode?"Show summary":"Show CSV";renderSummary()};
-
-/* ---------- voice (Web Speech API; falls back to Wispr/keyboard dictation) ---------- */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false,base="",recErr=false;
-$("mic").onclick=()=>{
-  if(!SR){setMsg("Is browser/frame mein mic dictation available nahi. Wispr Flow ya keyboard mic (Win+H / phone keyboard 🎙) se box mein bolo — wahi kaam karega.",true);$("inp").focus();return}
-  if(listening){rec&&rec.stop();return}
-  try{
-    rec=new SR();rec.lang=$("lang").value;rec.interimResults=true;rec.continuous=true;
-    base=$("inp").value+($("inp").value&&!/\s$/.test($("inp").value)?" ":"");
-    rec.onresult=e=>{
-      let finalText="", interimText="", prevFinal="";
-      for(let i=0;i<e.results.length;i++){
-        const part=e.results[i][0].transcript;
-        if(e.results[i].isFinal){
-          const norm=part.trim().toLowerCase();
-          if(norm&&norm===prevFinal)continue; // skip exact repeated final result (duplicate-text guard)
-          prevFinal=norm;finalText+=part.trim()+" ";
-        }else interimText+=part;
-      }
-      $("inp").value=base+finalText+interimText;
-      setMsg("Live transcription… rukne par text review karke Log it dabayein.");
-    };
-    rec.onerror=e=>{recErr=true;setMsg(e.error==="not-allowed"||e.error==="service-not-allowed"?"Mic permission blocked. Wispr Flow / keyboard dictation se box mein bolo, ya browser mein mic allow karo.":"Voice error: "+e.error,true)};
-    rec.onend=()=>{listening=false;$("mic").classList.remove("rec");$("mic").textContent="🎙";if(recErr)return;setMsg("Voice capture complete. Text review karein, phir Log it dabayein.")};
-    recErr=false;rec.start();listening=true;$("mic").classList.add("rec");$("mic").textContent="■";setMsg("Sun raha hoon… bolna band karke ■ dabao.");
-  }catch(err){setMsg("Mic start nahi hua — Wispr Flow se box mein bolo.",true)}
+$("verifyChain").onclick = async () => { await chainQ; await renderAudit(); toast("Chain checked"); };
+$("tamper").onclick = async () => {
+  await chainQ;
+  const out = $("tamperOut"); out.hidden = false;
+  if (audit.length < 2) { out.textContent = "Log at least two records first, then run the tamper test."; return; }
+  const copyList = JSON.parse(JSON.stringify(audit)), k = Math.floor(copyList.length / 2);
+  copyList[k].detail += " (quietly edited)";
+  const r = await verifyChain(copyList);
+  out.textContent = r.ok ? "Tamper test did not detect the change." :
+    `Tamper test: we secretly edited event #${copyList[k].seq} in a copy of the log. Detected — the chain breaks at event #${r.at}. Your real log was not changed.`;
 };
+$("dlAudit").onclick = () => download(`vaniaudit-audit-${P.toLocalInput(new Date()).slice(0, 10)}.json`, JSON.stringify(audit, null, 2), "application/json");
 
-load();render();
-if("serviceWorker"in navigator&&/^https:|^http:\/\/localhost/.test(location.href))navigator.serviceWorker.register("sw.js").catch(()=>{});
+/* ---------------- tabs ---------------- */
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll(".tabs button").forEach(b => { const on = b.dataset.tab === t; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + t; });
+  if (t === "tasks") renderTasks();
+  if (t === "handover") renderHandover();
+  if (t === "audit") renderAudit();
+  if (t === "log") render();
+  window.scrollTo({ top: 0 });
+}
+document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+
+/* ---------------- voice capture (Web Speech API) ---------------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, userStop = false, base = "", acc = "", session = "", restarts = 0;
+function micUI(on) {
+  listening = on; const m = $("mic");
+  m.classList.toggle("rec", on); m.setAttribute("aria-pressed", on); m.setAttribute("aria-label", on ? "Stop voice capture" : "Start voice capture");
+  $("live").hidden = !on;
+}
+function startRec(isFresh) {
+  if (isFresh) { const v = $("inp").value; base = v + (v && !/\s$/.test(v) ? " " : ""); acc = ""; session = ""; restarts = 0; userStop = false; }
+  rec = new SR(); rec.lang = $("lang").value; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  rec.onresult = e => {
+    const finals = []; let interim = "";
+    for (let i = 0; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript.trim(); if (!t) continue;
+      if (e.results[i].isFinal) finals.push(t); else interim += (interim ? " " : "") + t;
+    }
+    // Android Chrome repeats earlier text inside later results — de-duplicate.
+    let s = "";
+    finals.forEach(p => { const lp = p.toLowerCase(), ls = s.toLowerCase(); if (!s) s = p; else if (lp.startsWith(ls)) s = p; else if (!ls.endsWith(lp)) s += " " + p; });
+    if (interim && s && interim.toLowerCase().startsWith(s.toLowerCase())) interim = interim.slice(s.length).trim();
+    session = s;
+    $("inp").value = base + [acc, s, interim].filter(Boolean).join(" ");
+    $("liveText").textContent = interim ? "Hearing: " + short(interim, 70) : "Listening… tap the mic again to stop";
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { userStop = true; setMsg("Microphone permission is blocked. Allow it in the browser’s site settings, or dictate with Wispr Flow / your keyboard’s mic into the box.", "err"); }
+    else if (e.error === "network") { userStop = true; setMsg("Browser speech needs an internet connection. Dictate with your keyboard’s mic instead, then tap Log it.", "err"); }
+    else if (e.error === "audio-capture") { userStop = true; setMsg("No microphone was found on this device.", "err"); }
+  };
+  rec.onend = () => {
+    acc = [acc, session].filter(Boolean).join(" "); session = "";
+    if (listening && !userStop && restarts < 8) { restarts++; try { startRec(false); return; } catch (err) {} }
+    micUI(false);
+    if (!$("msg").classList.contains("err")) setMsg($("inp").value.trim() ? "Transcript ready. Check the words, then tap Log it." : "Nothing was heard. Try again a little closer to the mic.", $("inp").value.trim() ? "good" : "err");
+  };
+  rec.start(); micUI(true);
+}
+$("mic").onclick = () => {
+  if (!SR) { setMsg("This browser can’t transcribe live. Use Chrome or Edge — or dictate with Wispr Flow / your keyboard’s mic (Win+H, or the 🎙 on your phone keyboard) into the box.", "err"); $("inp").focus(); return; }
+  if (listening) { userStop = true; try { rec && rec.stop(); } catch (e) {} return; }
+  try { setMsg("Listening — speak your update, then tap the mic again to stop."); startRec(true); }
+  catch (err) { micUI(false); setMsg("The microphone could not start. Dictate with Wispr Flow or your keyboard’s mic instead.", "err"); }
+};
+$("lang").onchange = e => { settings.lang = e.target.value; saveSettings(); };
+$("staffName").oninput = e => { settings.name = e.target.value.slice(0, 60); saveSettings(); };
+
+/* ---------------- connectivity + offline ---------------- */
+function net() { const p = $("netPill"); p.textContent = navigator.onLine ? "Online" : "Offline — still saving"; p.className = "pill" + (navigator.onLine ? "" : " off"); }
+addEventListener("online", net); addEventListener("offline", net);
+if ("serviceWorker" in navigator && (location.protocol === "https:" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+  navigator.serviceWorker.register("sw.js").then(() => { $("swPill").hidden = false; }).catch(() => {});
+}
+setInterval(() => { if (!document.activeElement || !document.activeElement.closest(".entry")) { if (tab === "log") render(); else if (tab === "tasks") renderTasks(); } }, 60000);
+
+/* ---------------- boot ---------------- */
+load();
+$("lang").value = settings.lang; $("staffName").value = settings.name;
+$("hWindow").value = settings.window; $("hShift").value = settings.shift; $("hSite").value = settings.site;
+net(); render();
 })();

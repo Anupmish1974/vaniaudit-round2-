@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b6e6e">
+<meta name="description" content="VaniAudit: voice-first incident and shift handover logbook for frontline healthcare teams in India.">
+<title>VaniAudit — Voice-first Incident, Error &amp; Shift Logbook</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="bar">
+  <div class="logo"><i>🎙</i><div>VaniAudit <small>वाणी ऑडिट</small></div></div>
+  <nav>
+    <button id="tabLog" class="on">Log</button>
+    <button id="tabSum">Shift summary</button>
+  </nav>
+</div></header>
+
+<main>
+<section id="viewLog">
+  <div class="card composer">
+    <div class="row" style="align-items:flex-start">
+      <button class="mic" id="mic" title="Speak">🎙</button>
+      <div style="flex:1;min-width:0">
+        <div class="voice-intro"><strong>Speak naturally. Review. Verify. Handover.</strong><span>Hindi · Hinglish · English | Voice capture works in supported Chrome/Edge browsers over HTTPS or localhost.</span></div>
+        <textarea id="inp" placeholder="Bolo ya paste karo… e.g. “ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.”  (ek line = ek entry)"></textarea>
+        <div class="row sp" style="margin-top:8px">
+          <div class="row">
+            <select id="lang" title="Mic language" style="border:1px solid var(--line);border-radius:8px;padding:7px">
+              <option value="hi-IN">Hindi / Hinglish</option>
+              <option value="en-IN">English (India)</option>
+              <option value="mr-IN">Marathi</option>
+              <option value="ta-IN">Tamil</option>
+              <option value="te-IN">Telugu</option>
+              <option value="bn-IN">Bengali</option>
+            </select>
+            <span class="hint">Wispr Flow se bol kar yahin paste/type — seedha kaam karta hai.</span>
+          </div>
+          <div class="row">
+            <button class="btn" id="clr">Clear</button>
+            <button class="btn pri" id="add">Log it ⏎ <span style="opacity:.7;font-weight:400">(Ctrl+Enter)</span></button>
+          </div>
+        </div>
+        <div class="msg" id="msg"></div>
+      </div>
+    </div>
+    <div class="chips" id="examples"></div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="filters">
+    <input id="fq" type="search" placeholder="Search entries…">
+    <select id="fu"><option value="">All units</option></select>
+    <select id="fc"><option value="">All categories</option><option>Incident</option><option>Error</option><option>Alert</option><option>Handover</option></select>
+    <select id="fs"><option value="">All severity</option><option>High</option><option>Medium</option><option>Low</option></select>
+    <select id="ft"><option value="">All status</option><option value="flag">Needs attention</option><option value="unver">Unverified</option><option value="ver">Verified</option></select>
+  </div>
+
+  <div class="list" id="list"></div>
+  <div class="row" style="margin-top:14px">
+    <button class="btn sm" id="demo">Load demo entries</button>
+    <button class="btn sm danger" id="wipe">Delete all</button>
+    <span class="hint">Demo prototype: data stays in this browser only. Do not enter real patient-identifiable or confidential clinical data.</span>
+  </div>
+</section>
+
+<section id="viewSum" class="hidden">
+  <div class="card">
+    <div class="meta">
+      <div><label>Shift</label><select id="shift"><option>Morning (6–14)</option><option>Evening (14–22)</option><option>Night (22–6)</option><option>Full day</option></select></div>
+      <div><label>Staff / Reporter</label><input id="staff" placeholder="Name"></div>
+      <div><label>Site</label><input id="site" placeholder="Hospital / Clinic"></div>
+    </div>
+    <div class="hint" style="margin-bottom:8px">Summary follows the filters set on the Log tab (<span id="scope"></span>).</div>
+    <div class="stats" id="sstats"></div>
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn pri" id="cpSum">Copy summary</button>
+      <button class="btn" id="cpCsv">Copy CSV</button>
+      <button class="btn" id="showCsv">Show CSV</button>
+    </div>
+    <div class="out" id="out"></div>
+    <div class="bars" id="bars"></div>
+  </div>
+</section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

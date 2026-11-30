@@ -41,11 +41,11 @@ const R={
   handover:/hand\s?over|handing over|shift (change|end|summary)|next shift|agli shift|अगली शिफ्ट|हैंडओवर|सौंप|charge (de|diya|handed)|रिपोर्ट सौंप/i,
   error:/\b(error|mistake|wrong|galat|galti|missed|miss ho|mix.?up|incorrect|overdose|underdose|delay(ed)?|late)\b|ग़?लती|गलत|चूक|भूल|देरी/i,
   alert:/\b(alert|warning|shortage|stock ?out|out of stock|low stock|khatam|outbreak|risk|alarm|power cut|leak|expired|expiry)\b|\bstock\b.{0,24}\b(left|remain|bacha|bache|only|low|\d+)\b|चेतावनी|अलर्ट|कमी|खत्म|ख़त्म|बिजली गई|लीक|स्टॉक कम/i,
-  incident:/\b(fall|fell|gir|gira|girne|fight|injury|injured|chot|aag|fire|accident|attack|complaint|bleeding|seizure|fainted|behosh|violence|harass\w*)\b|गिर|चोट|आग|दुर्घटना|झगड़ा|बेहोश|खून|दौरा/i,
-  high:/\b(critical|life.?threatening|serious injury|severe|emergency|code blue|cardiac arrest|uncontrolled bleeding|wrong dose|overdose|wrong injection|medication error|suicide attempt|fire|unconscious|fatal|death|died)\b|गंभीर चोट|जानलेवा|आपातकाल|कार्डियक अरेस्ट|अत्यधिक खून|गलत डोज|गलत इंजेक्शन|ओवरडोज़?|बेहोश|मौत|आग/i,
+  incident:/\b(fall|fell|gir|gira|girne|fight|injury|injured|chot|aag|fire|accident|attack|complaint|bleeding|seizure|adverse reaction|allergic|rash|fainted|behosh|violence|harass\w*)\b|गिर|चोट|आग|दुर्घटना|झगड़ा|बेहोश|खून|दौरा/i,
+  high:/\b(critical|life.?threatening|serious injury|severe|emergency|code blue|cardiac arrest|uncontrolled bleeding|wrong dose|overdose|wrong injection|galat (dose|injection|dawai|dawa)|medication error|suicide attempt|fire|unconscious|fatal|death|died)\b|गंभीर चोट|जानलेवा|आपातकाल|कार्डियक अरेस्ट|अत्यधिक खून|गलत डोज|गलत इंजेक्शन|गलत दवा|ओवरडोज़?|बेहोश|मौत|आग/i,
   low:/\b(minor|small|chhota|chhoti|routine|normal|stable|all ok|all fine|no issue|ok hai|theek hai|thik hai)\b|छोटा|छोटी|सामान्य|ठीक है|मामूली/i,
-  follow:/follow.?up|\b(check|call|refer(red)?|review|repair|arrange|order|escalate|monitor|recheck|verify|replace|restock|send|sanitize|train|schedule|assign)\b|\b(karna hai|karni hai|karwana hai|bhejna hai|dekhna hai|check karna|dobara check|kal tak|tomorrow|by \d|before \d|pending|due|required|needed)\b|करना है|करनी है|करवाना है|भेजना है|जांच करनी|दोबारा जांच|कल तक|निगरानी रखनी|व्यवस्था करनी/i,
-  strongFollow:/follow.?up|karna hai|karni hai|karwana hai|bhejna hai|needed|required|should|must|pending|due|करना है|करनी है|करवाना है|भेजना है|कल तक|चाहिए/i
+  follow:/follow.?up|\b(check|call|refer(red)?|review|repair|arrange|order|escalate|monitor|recheck|verify|replace|restock|send|sanitize|train|schedule|assign)\b|\b(karna hai|karni hai|karwana hai|karwani hai|bhejna hai|bhejni hai|mangwana hai|mangwani hai|dekhna hai|check karna|dobara check|kal tak|tomorrow|by \d|before \d|pending|due|required|needed)\b|ना है|नी है|करना है|करनी है|करवाना है|भेजना है|जांच करनी|दोबारा जांच|कल तक|निगरानी रखनी|व्यवस्था करनी/i,
+  strongFollow:/follow.?up|karna hai|karni hai|karwana hai|karwani hai|bhejna hai|bhejni hai|mangwana hai|mangwani hai|needed|required|should|must|pending|due|ना है|नी है|करना है|करनी है|करवाना है|भेजना है|कल तक|चाहिए/i
 };
 function detectUnit(t){
   let m;
@@ -85,7 +85,13 @@ function detectTime(t){
     const pm=/pm|p\.m/.test(u)||/(shaam|sham|raat|dopahar|dophar|शाम|रात|दोपहर)/i.test(t);
     const am=/am|a\.m/.test(u)||/(subah|savere|सुबह|सवेरे)/i.test(t);
     if(pm&&h<12)h+=12; else if(am&&h===12)h=0;
-    else if(!pm&&!am&&/baje|बजे/i.test(u)&&h<7)h+=12;
+    else if(!pm&&!am&&/baje|बजे/i.test(u)&&h<12){
+      const sameDay=d.toDateString()===now.toDateString();
+      const t1=new Date(d);t1.setHours(h,mi,0,0);const t2=new Date(d);t2.setHours(h+12,mi,0,0);
+      // same day: choose the most recent interpretation that is not in the future; otherwise keep old afternoon default for 1-6
+      if(sameDay){h=(t2<=now)?h+12:(t1<=now?h:(h<7?h+12:h))}
+      else if(h<7)h+=12;
+    }
     d.setHours(h,mi,0,0);
   }else if(/subah|savere|सुबह|सवेरे/i.test(t))d.setHours(9,0,0,0);
   else if(/dopahar|dophar|दोपहर/i.test(t))d.setHours(14,0,0,0);
@@ -102,7 +108,7 @@ function parseLine(raw){
   for(const c of ["handover","error","alert","incident"]){if(R[c].test(text)){category=cap(c);break}}
   // severity
   let severity="Medium";
-  if(R.high.test(text) && !/no (injury|harm|bleeding|error)|not serious|गलती नहीं|चोट नहीं|खून नहीं/i.test(text))severity="High";
+  if(R.high.test(text) && !/no (injury|harm|bleeding|error)|not serious|गलती नहीं|चोट नहीं|खून नहीं/i.test(text) && !/(wrong dose|overdose|wrong injection|medication error|galat \w+|fatal|death|died|unconscious|fire|गलत \S+|ओवरडोज़?|मौत|आग|बेहोश)[^.!?।;]{0,25}(\bnahi\b|\bnahin\b|\bnot\b|\bno\b|\bdid not\b|नहीं|नही)/i.test(text))severity="High";
   else if(R.low.test(text) || /no harm|without injury|कोई चोट नहीं|मामूली चोट/i.test(text))severity="Low";
   // follow-up
   let follow="",fi=-1;
@@ -118,7 +124,7 @@ function parseLine(raw){
   if(fi===0&&cl.length===1){summary=text;follow=R.strongFollow.test(text)?text:""}
   return {
     id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),
-    time:detectTime(cl.filter((c,i)=>i!==fi).join(" ")||text),unit:detectUnit(text),category,severity,summary,follow,
+    time:(()=>{const t=detectTime(cl.filter((c,i)=>i!==fi).join(" ")||text);return new Date(t)>new Date(Date.now()+36e5)?toLocalInput(new Date()):t})(),unit:detectUnit(text),category,severity,summary,follow,
     orig:text,verified:false,flagged:false,
     followStatus:follow?"Pending":"Not set",
     createdAt:new Date().toISOString()
@@ -193,7 +199,7 @@ function render(){
         <div class="fld"><label>Timestamp</label><input type="datetime-local" data-f="time" value="${esc(e.time)}"></div>
         <div class="fld ${e.unit.trim()?"":"miss"}"><label>Unit / Dept</label><input data-f="unit" value="${esc(e.unit)}" placeholder="e.g. Ward 3"></div>
         <div class="fld"><label>Category</label><select data-f="category">${CATS.map(c=>`<option${c===e.category?" selected":""}>${c}</option>`).join("")}</select></div>
-        <div class="fld"><label>Severity</label><select data-f="severity">${SEVS.map(c=>`<option${c===e.severity?" selected":""}>${c}</option>`).join("")}</select></div>
+        <div class="fld"><label>Severity <small style="font-weight:400;color:#b45309">Suggested — review required</small></label><select data-f="severity">${SEVS.map(c=>`<option${c===e.severity?" selected":""}>${c}</option>`).join("")}</select></div>
         <div class="fld w2"><label>Summary</label><textarea data-f="summary">${esc(e.summary)}</textarea></div>
         <div class="fld"><label>Follow-up action</label><textarea data-f="follow" placeholder="Kya karna hai, kaun karega, kab tak?">${esc(e.follow)}</textarea></div>
         <div class="fld"><label>Follow-up status</label><select data-f="followStatus"><option${(e.followStatus||"Not set")==="Not set"?" selected":""}>Not set</option><option${(e.followStatus||"")==="Pending"?" selected":""}>Pending</option><option${(e.followStatus||"")==="In progress"?" selected":""}>In progress</option><option${(e.followStatus||"")==="Completed"?" selected":""}>Completed</option><option${(e.followStatus||"")==="Not required"?" selected":""}>Not required</option></select></div>
@@ -235,7 +241,7 @@ function buildSummary(list){
   return L.join("\n");
 }
 function buildCsv(list){
-  const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+  const q=v=>{let t=String(v??"");if(/^[=+\-@\t\r]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
   const head=["Timestamp","Unit","Category","Severity","Summary", "Follow-up Action","Follow-up Status","Verified","Flagged","Issues","Original Text"];
   const rows=[...list].sort((a,b)=>new Date(a.time)-new Date(b.time)).map(e=>[e.time.replace("T"," "),e.unit,e.category,e.severity,e.summary,e.follow,e.followStatus||"Not set",e.verified?"Yes":"No",e.flagged?"Yes":"No",issues(e).join("; "),e.orig].map(q).join(","));
   return [head.map(q).join(","),...rows].join("\n");
@@ -276,15 +282,21 @@ $("clr").onclick=()=>{$("inp").value="";setMsg("");$("inp").focus()};
 const EX=[
  "ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.",
  "Ward 3 mein oxygen cylinder ka stock low hai, 2 cylinder bache hain. Store se 10 cylinder mangwana hai.",
- "कक्षा 7B में एक बच्चा खेलते समय गिर गया, मामूली चोट आई। माता-पिता को सूचित करना है।",
+ "OPD mein ek patient ko antibiotic injection ke baad rash aur khujli hui, adverse reaction hai. Doctor se review karwana hai.",
  "Night shift handover: Ward 5 mein 12 patients stable, bed 9 ka IV change karna pending hai, morning team check kare.",
- "Zone 2 field visit pe 3 bachon ko fever mila, possible outbreak alert. ANM ko kal tak report bhejni hai.",
- "Ward 2 mein patient ko galat injection lag gaya, sister ne turant doctor ko bataya."
+ "Ward 6 mein 3 patients ko fever mila, possible infection outbreak alert. Infection control team ko kal tak report bhejni hai.",
+ "Ward 2 mein patient ko galat injection lag gaya, sister ne turant doctor ko bataya.",
+ "वार्ड 6 में एक मरीज बिस्तर से गिर गया, मामूली चोट आई। डॉक्टर को सूचित करना है।"
 ];
 $("examples").innerHTML='<span class="hint" style="align-self:center">Try:</span>'+EX.map((t,i)=>`<button class="chip" data-i="${i}">${esc(t.slice(0,46))}…</button>`).join("");
 $("examples").onclick=e=>{const b=e.target.closest(".chip");if(b){const ta=$("inp");ta.value+=(ta.value?"\n":"")+EX[+b.dataset.i];ta.focus()}};
 
-$("demo").onclick=()=>{EX.forEach(t=>entries.push(parseLine(t)));save();render();toast("Demo entries added")};
+$("demo").onclick=()=>{
+  const have=new Set(entries.map(e=>e.orig));
+  const fresh=EX.filter(t=>!have.has(t.replace(/\s+/g," ").trim()));
+  if(!fresh.length){toast("Demo entries already loaded");return}
+  fresh.forEach(t=>entries.push(parseLine(t)));save();render();toast(fresh.length+" demo entries added");
+};
 $("wipe").onclick=function(){
   if(this.dataset.arm){entries=[];save();render();this.textContent="Delete all";delete this.dataset.arm;toast("All entries deleted")}
   else{this.dataset.arm=1;this.textContent="Sure? Tap again";setTimeout(()=>{this.textContent="Delete all";delete this.dataset.arm},3000)}
@@ -323,11 +335,12 @@ function tab(sum){
 }
 $("tabLog").onclick=()=>tab(false);$("tabSum").onclick=()=>tab(true);
 $("cpSum").onclick=()=>{showCsvMode=false;renderSummary();copy(buildSummary(filtered()),"Summary")};
+$("dlCsv").onclick=()=>{const b=new Blob(["\ufeff"+buildCsv(filtered())],{type:"text/csv;charset=utf-8"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="vaniaudit-shift-"+toLocalInput(new Date()).replace(/[:T]/g,"-")+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("CSV downloaded ✓")};
 $("cpCsv").onclick=()=>copy(buildCsv(filtered()),"CSV");
 $("showCsv").onclick=function(){showCsvMode=!showCsvMode;this.textContent=showCsvMode?"Show summary":"Show CSV";renderSummary()};
 
 /* ---------- voice (Web Speech API; falls back to Wispr/keyboard dictation) ---------- */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false,base="";
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false,base="",recErr=false;
 $("mic").onclick=()=>{
   if(!SR){setMsg("Is browser/frame mein mic dictation available nahi. Wispr Flow ya keyboard mic (Win+H / phone keyboard 🎙) se box mein bolo — wahi kaam karega.",true);$("inp").focus();return}
   if(listening){rec&&rec.stop();return}
@@ -335,20 +348,24 @@ $("mic").onclick=()=>{
     rec=new SR();rec.lang=$("lang").value;rec.interimResults=true;rec.continuous=true;
     base=$("inp").value+($("inp").value&&!/\s$/.test($("inp").value)?" ":"");
     rec.onresult=e=>{
-      let finalText="", interimText="";
+      let finalText="", interimText="", prevFinal="";
       for(let i=0;i<e.results.length;i++){
         const part=e.results[i][0].transcript;
-        if(e.results[i].isFinal)finalText+=part+" ";
-        else interimText+=part;
+        if(e.results[i].isFinal){
+          const norm=part.trim().toLowerCase();
+          if(norm&&norm===prevFinal)continue; // skip exact repeated final result (duplicate-text guard)
+          prevFinal=norm;finalText+=part.trim()+" ";
+        }else interimText+=part;
       }
       $("inp").value=base+finalText+interimText;
       setMsg("Live transcription… rukne par text review karke Log it dabayein.");
     };
-    rec.onerror=e=>{setMsg(e.error==="not-allowed"||e.error==="service-not-allowed"?"Mic permission blocked. Wispr Flow / keyboard dictation se box mein bolo, ya browser mein mic allow karo.":"Voice error: "+e.error,true)};
-    rec.onend=()=>{listening=false;$("mic").classList.remove("rec");$("mic").textContent="🎙";setMsg("Voice capture complete. Text review karein, phir Log it dabayein.")};
-    rec.start();listening=true;$("mic").classList.add("rec");$("mic").textContent="■";setMsg("Sun raha hoon… bolna band karke ■ dabao.");
+    rec.onerror=e=>{recErr=true;setMsg(e.error==="not-allowed"||e.error==="service-not-allowed"?"Mic permission blocked. Wispr Flow / keyboard dictation se box mein bolo, ya browser mein mic allow karo.":"Voice error: "+e.error,true)};
+    rec.onend=()=>{listening=false;$("mic").classList.remove("rec");$("mic").textContent="🎙";if(recErr)return;setMsg("Voice capture complete. Text review karein, phir Log it dabayein.")};
+    recErr=false;rec.start();listening=true;$("mic").classList.add("rec");$("mic").textContent="■";setMsg("Sun raha hoon… bolna band karke ■ dabao.");
   }catch(err){setMsg("Mic start nahi hua — Wispr Flow se box mein bolo.",true)}
 };
 
 load();render();
+if("serviceWorker"in navigator&&/^https:|^http:\/\/localhost/.test(location.href))navigator.serviceWorker.register("sw.js").catch(()=>{});
 })();

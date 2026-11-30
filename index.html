@@ -7,6 +7,8 @@
 <meta name="description" content="VaniAudit: voice-first incident and shift handover logbook for frontline healthcare teams in India.">
 <title>VaniAudit — Voice-first Incident, Error &amp; Shift Logbook</title>
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 </head>
 <body>
 <header><div class="bar">
@@ -21,7 +23,7 @@
 <section id="viewLog">
   <div class="card composer">
     <div class="row" style="align-items:flex-start">
-      <button class="mic" id="mic" title="Speak">🎙</button>
+      <button class="mic" id="mic" title="Speak" aria-label="Start or stop voice capture">🎙</button>
       <div style="flex:1;min-width:0">
         <div class="voice-intro"><strong>Speak naturally. Review. Verify. Handover.</strong><span>Hindi · Hinglish · English | Voice capture works in supported Chrome/Edge browsers over HTTPS or localhost.</span></div>
         <textarea id="inp" placeholder="Bolo ya paste karo… e.g. “ICU bed 4 pe wrong dose diya gaya, nurse ne turant doctor ko inform kiya. Kal subah dose chart dobara check karna hai.”  (ek line = ek entry)"></textarea>
@@ -30,12 +32,12 @@
             <select id="lang" title="Mic language" style="border:1px solid var(--line);border-radius:8px;padding:7px">
               <option value="hi-IN">Hindi / Hinglish</option>
               <option value="en-IN">English (India)</option>
-              <option value="mr-IN">Marathi</option>
-              <option value="ta-IN">Tamil</option>
-              <option value="te-IN">Telugu</option>
-              <option value="bn-IN">Bengali</option>
+              <option value="mr-IN">Marathi (speech only)</option>
+              <option value="ta-IN">Tamil (speech only)</option>
+              <option value="te-IN">Telugu (speech only)</option>
+              <option value="bn-IN">Bengali (speech only)</option>
             </select>
-            <span class="hint">Wispr Flow se bol kar yahin paste/type — seedha kaam karta hai.</span>
+            <span class="hint">Wispr Flow se bol kar yahin paste/type — seedha kaam karta hai. Auto-structuring Hindi, Hinglish aur English ke liye hai.</span>
           </div>
           <div class="row">
             <button class="btn" id="clr">Clear</button>
@@ -78,6 +80,7 @@
     <div class="row" style="margin-bottom:10px">
       <button class="btn pri" id="cpSum">Copy summary</button>
       <button class="btn" id="cpCsv">Copy CSV</button>
+      <button class="btn" id="dlCsv">Download CSV</button>
       <button class="btn" id="showCsv">Show CSV</button>
     </div>
     <div class="out" id="out"></div>

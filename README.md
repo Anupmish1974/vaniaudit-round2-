@@ -36,6 +36,11 @@ Open `index.html` in Chrome or Edge. For browser microphone access, use `localho
 - Optional future integrations (not implemented): authenticated hospital backend, approved speech-to-text provider, and hospital information system integration. Any such integration would require separate security, privacy, procurement and cost review.
 - The parser is deterministic, local, rule-based logic. **This prototype does not claim to use an LLM or clinical AI.**
 
+## Language support
+
+- Parser rules (unit, category, severity, follow-up) are written for **Hindi (Devanagari), Hinglish and English**.
+- The microphone language list also offers Marathi, Tamil, Telugu and Bengali for browser speech recognition only. Transcription depends on the browser, and the parser does not reliably structure those languages yet; staff must fill the fields manually.
+
 ## Data and safety limitations
 
 - Entries are stored in browser `localStorage` on the current device only. There is no server sync, account system, encryption-at-rest or multi-user access.
@@ -46,7 +51,7 @@ Open `index.html` in Chrome or Edge. For browser microphone access, use `localho
 
 ## Demo cases
 
-Use **Load demo entries** to populate synthetic healthcare-only examples. The demo covers medication error, stock alert, ward handover and OPD adverse reaction review. Clear the records before recording a clean walkthrough.
+Use **Load demo entries** to populate synthetic healthcare-only examples. The demo covers medication error, oxygen stock alert, OPD adverse reaction review, ward handover, infection-outbreak alert, a wrong-injection error and a Hindi (Devanagari) patient-fall entry. Clear the records before recording a clean walkthrough.
 
 ## Addressable market — planning hypothesis, not a verified market statistic
 
@@ -75,9 +80,14 @@ VaniAudit is initially aimed at Indian hospitals and clinics with ward / shift-b
 - `index.html` — app structure
 - `style.css` — responsive interface
 - `app.js` — local parser, validation, voice capture, review, summary and CSV
+- `sw.js`, `manifest.webmanifest`, `icon.svg` — offline cache and installable PWA (works offline after first load over HTTPS/localhost)
+- `.env.example` — states that no variables are needed
 - `Dockerfile`, `docker-compose.yml` — containerized local run
 - `docs/DEMO_SCRIPT.md` — short demo walkthrough
+- `docs/TEST_CHECKLIST.md` — parser smoke-test cases
+- `VaniAudit_Round2_Pitch_Deck.pdf` — Round 2 idea deck
 
 ## License
 
 MIT
+
